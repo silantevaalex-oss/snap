@@ -184,7 +184,11 @@ impl eframe::App for SnapshotApp{
                     Ok(stats) => format!(
                         "Импорт завершён: прочитано {}, добавлено {}, дубликатов {}, ошибок {}",
                         stats.records_read, stats.records_inserted, stats.duplicates, stats.errors
-                    ),
+                    ) + if stats.message != "Import complete" {
+                        format!(" · {}", stats.message)
+                    } else {
+                        String::new()
+                    },
                     Err(error) if error.contains("import cancelled by user") =>
                         "Импорт отменён; частичный источник удалён".into(),
                     Err(error) => format!("Ошибка импорта: {error}"),
