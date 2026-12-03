@@ -274,6 +274,23 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_source_can_be_reopened_for_idempotent_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("snapshot.sqlite");
+        let mut db = Database::open(&db_path).unwrap();
+        let source = dir.path().join("addresses.txt");
+        let path = source.to_string_lossy().to_string();
+        let first = db.create_source_fingerprinted("source", &path, Some("stable-hash")).unwrap();
+        db.add_one_for_test(first, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT", 1).unwrap();
+        db.set_source_status(first, "paused").unwrap();
+
+        let resumed = db.create_source_fingerprinted("source", &path, Some("stable-hash")).unwrap();
+        assert_eq!(first, resumed);
+        db.add_one_for_test(resumed, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT", 1).unwrap();
+        assert_eq!(db.sources().unwrap()[0].record_count, 1);
+    }
+
+    #[test]
     fn duplicate_source_path_is_rejected() {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("snapshot.sqlite");
