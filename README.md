@@ -80,9 +80,9 @@ The complete product, architecture, import-safety, performance, recovery, testin
 
 ## Diagnostics, matching and exports
 
-The Import page inspects a bounded 8 MiB sample before every import. It reports detected candidate format, GZIP signature, CSV/TSV delimiter and headers, and sample counts for valid addresses, opaque20 values and invalid rows. This is sample-based diagnostics, not a full-file certification; opaque BIN and BLF remain blocked.
+The Import page inspects a bounded 8 MiB sample before every import. It reports detected candidate format, GZIP signature, UTF-8 validity, CSV/TSV delimiter and headers, and sample counts for valid addresses, opaque20 values and invalid rows. This is sample-based diagnostics, not a full-file certification; opaque BIN and BLF remain blocked.
 
-Within each source, exact duplicate normalized values are deduplicated by a unique SQLite index. Existing duplicate rows are collapsed during database open and source counters are recalculated. The Matching page shows up to 50 exact matches. Results can be streamed to CSV, JSONL or TXT. The Journal page can display the latest 500 import errors.
+Within each source, exact duplicate normalized values are deduplicated by a unique SQLite index. Existing duplicate rows are collapsed during database open and source counters are recalculated. The Matching page shows up to 50 exact matches. Results can be streamed to CSV, JSONL or TXT. Exports refuse to overwrite existing files or registered input datasets; incomplete exports are removed on write errors. The Journal page can display the latest 500 import errors.
 
 ## Windows build
 
