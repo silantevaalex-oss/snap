@@ -170,7 +170,7 @@ fn import_delimited<R:Read>(db:&mut Database,source:i64,reader:R,delimiter:u8,st
             Err(e)=>{stats.errors+=1;db.add_error(source,no,&e.to_string())?;}
         }
     }
-    if indexes.is_empty(){return Err(anyhow!("no searchable columns found; expected address/value/legacy/WIF columns"))}
+    if indexes.is_empty(){return Err(anyhow!("no searchable columns found; expected address/legacy/legacy_uncompressed/nested_segwit/native_segwit columns"))}
     flush(db,source,&mut batch,stats)
 }
 
@@ -207,7 +207,7 @@ mod address_field_tests {
         let path = dir.path().join("test.sqlite");
         let mut db = Database::open(&path).unwrap();
         let source = db.create_source("fixture", "memory").unwrap();
-        let input = b"address,value,wif\\n1BoatSLRHtKNngkdXEeobR76b53LETtpyT,999,L1abc\\n";
+        let input = b"address,value,wif\n1BoatSLRHtKNngkdXEeobR76b53LETtpyT,999,L1abc\\n";
         let mut stats = ImportStats::default();
         import_delimited(&mut db, source, Cursor::new(input), b',', &mut stats).unwrap();
 
