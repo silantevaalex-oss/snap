@@ -301,6 +301,31 @@ impl eframe::App for SnapshotApp{
             Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             None=>{}
         }
+        let diagnostic_poll = self.diagnostic_rx.as_ref().map(|rx| rx.try_recv());
+        match diagnostic_poll {
+            Some(Ok(Ok((report, supported)))) => {
+                self.diagnostic_report = report;
+                self.diagnostic_passed = supported;
+                self.diagnostic_rx = None;
+                self.status = if supported {
+                    "Проверка пройдена. Просмотрите отчёт и подтвердите импорт.".into()
+                } else {
+                    "Формат или адресные поля не подтверждены; импорт заблокирован.".into()
+                };
+            }
+            Some(Ok(Err(error))) => {
+                self.diagnostic_rx = None;
+                self.diagnostic_passed = false;
+                self.status = format!("Ошибка диагностики: {error}");
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.diagnostic_rx = None;
+                self.diagnostic_passed = false;
+                self.status = "Поток диагностики завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None => {}
+        }
         let match_poll=self.match_rx.as_ref().map(|rx|rx.try_recv());
         match match_poll {
             Some(Ok(Ok((count,rows))))=>{
@@ -372,7 +397,7 @@ impl eframe::App for SnapshotApp{
             }
             None => {}
         }
-        let busy = self.import_rx.is_some() || self.match_rx.is_some() || self.export_rx.is_some();
+        let busy = self.import_rx.is_some() || self.match_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some();
         let records: i64 = self.sources.iter().map(|s| s.record_count).sum();
         let ready = self.db.is_some();
         egui::Panel::top("top").show(ui, |ui| {
@@ -466,9 +491,14 @@ impl eframe::App for SnapshotApp{
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.label(egui::RichText::new("ШАГ 1 · ФАЙЛ").small().strong().color(egui::Color32::from_gray(145)));
                             ui.horizontal(|ui| {
-                                ui.add(egui::TextEdit::singleline(&mut self.file_path).hint_text("Путь к CSV / TSV / JSONL / TXT / HEX").desired_width(460.0));
+                                let path_response = ui.add(egui::TextEdit::singleline(&mut self.file_path).hint_text("Путь к CSV / TSV / JSONL / TXT / HEX").desired_width(460.0));
+                                if path_response.changed() { self.diagnostic_report.clear(); self.diagnostic_passed = false; }
                                 if ui.button("Обзор…").clicked() {
-                                    if let Some(p) = rfd::FileDialog::new().pick_file() { self.file_path = p.display().to_string(); self.diagnostic_report.clear(); }
+                                    if let Some(p) = rfd::FileDialog::new().pick_file() {
+                                        self.file_path = p.display().to_string();
+                                        self.diagnostic_report.clear();
+                                        self.diagnostic_passed = false;
+                                    }
                                 }
                             });
                             ui.horizontal(|ui| {
@@ -485,7 +515,7 @@ impl eframe::App for SnapshotApp{
                                 ui.horizontal(|ui| {
                                     ui.label("▤");
                                     ui.label(format!("{} · {} байт", file.name, file.size_bytes));
-                                    if ui.small_button("Выбрать").clicked() { self.file_path = file.path.display().to_string(); self.diagnostic_report.clear(); }
+                                    if ui.small_button("Выбрать").clicked() { self.file_path = file.path.display().to_string(); self.diagnostic_report.clear(); self.diagnostic_passed = false; }
                                 });
                             }
                         });
@@ -494,10 +524,16 @@ impl eframe::App for SnapshotApp{
                             egui::Frame::group(ui.style()).show(ui, |ui| { ui.strong("Диагностика"); ui.label(&self.diagnostic_report); });
                         }
                         ui.add_space(10.0);
-                        if ui.add_enabled(ready && !busy && !self.file_path.trim().is_empty(), egui::Button::new("Начать импорт")).clicked() {
-                            self.start_import();
-                            if self.import_rx.is_some() { self.page = Page::Monitoring; }
-                        }
+                        ui.horizontal(|ui| {
+                            if ui.add_enabled(ready && !busy && !self.file_path.trim().is_empty(), egui::Button::new("Проверить формат")).clicked() {
+                                self.start_diagnostics();
+                            }
+                            if ui.add_enabled(ready && !busy && self.diagnostic_passed, egui::Button::new("Импортировать проверенный файл")).clicked() {
+                                self.start_import();
+                                if self.import_rx.is_some() { self.page = Page::Monitoring; }
+                            }
+                            if self.diagnostic_rx.is_some() { ui.label("Проверка выполняется…"); }
+                        });
                     }
                     Page::Matching => {
                         ui.heading("Точное сопоставление");
