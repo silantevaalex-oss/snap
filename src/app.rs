@@ -107,6 +107,11 @@ impl SnapshotApp{
                 self.import_started=None;
                 self.import_cancel.store(false,Ordering::Relaxed);
                 self.export_path=PathBuf::from(&self.data_dir).join("matches.csv").display().to_string();
+                let resource_path=PathBuf::from(&self.data_dir).join("snapshot.resources.json");
+                self.resource_settings=std::fs::read_to_string(resource_path).ok()
+                    .and_then(|json|serde_json::from_str::<ResourceSettings>(&json).ok()).unwrap_or_default();
+                self.resource_settings.clamp();
+                self.resource_settings_status="Параметры загружены из каталога данных".into();
                 let settings_result = std::env::current_exe()
                     .ok()
                     .and_then(|exe| exe.parent().map(|parent| parent.join("snapshot.settings")))
