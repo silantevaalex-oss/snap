@@ -102,7 +102,7 @@ The Windows scripts set a project-local `.cargo-home` by default so downloaded R
 
 ## Resource limits and benchmarks
 
-Settings provides a bounded importer profile: batch rows 1,000–20,000, queue depth 1–4 batches, free-disk reserve 256–8,192 MiB, and cooperative parser throttle 25–100%. The importer still uses exactly one parser and one SQLite writer; this avoids multiplying memory use on a 16 GiB laptop. The CPU control inserts short pauses every 1,000 parsed records and is an approximate duty control, not a hard Windows process affinity/quota.
+Settings provides a bounded importer profile: target memory budget 32–256 MiB, batch rows 1,000–20,000, queue depth 1–4 batches, free-disk reserve 256–8,192 MiB, and cooperative parser throttle 25–100%. The memory target scales the maximum row count using a conservative 512-byte-per-record estimate; it is not an OS-enforced process memory ceiling, since actual record sizes vary. The importer still uses exactly one parser and one SQLite writer; this avoids multiplying memory use on a 16 GiB laptop. The CPU control inserts short pauses every 1,000 parsed records and is an approximate duty control, not a hard Windows process affinity/quota.
 
 Run reproducible benchmarks from the project root using a dedicated folder on the target D: drive:
 
