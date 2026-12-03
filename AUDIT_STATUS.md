@@ -20,7 +20,7 @@ This document distinguishes code that exists from code that has actually been ve
 - Import runs on a background thread; byte progress, record counters, read speed, read ETA and cooperative cancellation are present.
 - Oversized line input is bounded to 8 MiB for line-based TXT/HEX/JSONL readers.
 - Pre-import free-space check and configurable data directory are present. Default database and export paths use `D:\SnapshotData`.
-- Build script now preserves a build log, prints it before exit, pauses on success/failure, checks the MSVC host and attempts to initialize Visual Studio Build Tools.
+- Build wrapper now streams compiler output to the terminal and `dist\\build-log.txt` concurrently, preserves the child exit code, pauses on success/failure, checks the MSVC host and initializes Visual Studio Build Tools including Preview/Insiders.
 
 ## Corrected after the user's Windows compiler report
 
@@ -72,3 +72,14 @@ This document distinguishes code that exists from code that has actually been ve
 ## Current release decision
 
 **Not release-ready.** The Windows build errors reported by the user have been addressed in source, but the next Windows build is required to reveal any additional compiler or test failures. Do not treat this branch as production-ready until the remaining items above are implemented and the Windows build/test/launch checks pass.
+
+## Build-script regression audit (2026-12-04)
+
+- Replaced the previous whole-process output redirection with a dedicated PowerShell runner using `Tee-Object`; output is intended to appear live in the console and be written to `dist\\build-log.txt`.
+- Moved `CARGO_HOME` initialization before the internal worker branch so the interactive and worker paths share the same environment.
+- Added `scripts/verify-build.ps1`: checks required build/offline-preparation steps and runs a regression test that verifies streamed child output is written to a log and a non-zero child exit code survives `Tee-Object`.
+- Added `scripts/build-live.ps1`: launches the batch worker through `cmd.exe`, tees stdout/stderr to the terminal and log, and returns the worker exit code.
+- Hardened `prepare_offline.bat`: checks tool availability, lockfile creation, vendor directory/config creation, and validates dependency resolution with `cargo metadata --locked --offline`.
+- Static contract checks against the committed scripts: **PASS** (10 assertions).
+- Runtime PowerShell regression test and Rust build/tests: **NOT RUN in this environment**; PowerShell, Cargo and rustc are unavailable here. The verifier is wired into the Windows build and will execute before compilation.
+- No claim is made that a Windows release build has passed.
