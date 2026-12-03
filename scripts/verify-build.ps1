@@ -27,31 +27,29 @@ if ($o -notmatch '(?i)cargo\s+generate-lockfile') { throw 'Offline preparation d
 if ($o -notmatch '(?i)cargo\s+vendor') { throw 'Offline preparation does not vendor dependencies' }
 if ($c -notmatch '(?m)^rust-version\s*=') { throw 'Rust minimum version is not declared' }
 
-# Runtime regression test mirrors the PowerShell 5.1 native-stderr behavior seen
-# with Cargo: stderr must be logged without terminating the build wrapper.
+# Execute the actual live runner against a tiny child BAT. This verifies the
+# same code path used by the real build, including native stderr and exit status.
 $runner = Get-Content -LiteralPath $live -Raw
 if ($runner -notmatch '(?i)Tee-Object' -or $runner -notmatch '(?i)LASTEXITCODE' -or
-    $runner -notmatch "(?i)ErrorActionPreference\s*=\s*'Continue'") {
+    $runner -notmatch "(?i)ErrorActionPreference\s*=\s*'Continue'" -or
+    $runner -notmatch '(?i)WorkerArgument') {
     throw 'Live runner must tee output, tolerate native stderr and preserve exit code'
 }
-$temp = Join-Path ([IO.Path]::GetTempPath()) ('snapshot-tee-' + [guid]::NewGuid().ToString('N') + '.log')
-$previousPreference = $ErrorActionPreference
+$tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('snapshot-live-' + [guid]::NewGuid().ToString('N'))
+$tempLog = Join-Path $tempRoot 'runner.log'
+$tempBat = Join-Path $tempRoot 'child.bat'
+New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 try {
-    $ErrorActionPreference = 'Continue'
-    & $env:ComSpec /d /c 'echo SNAPSHOT_STDOUT_TEST & echo SNAPSHOT_STDERR_TEST 1>&2 & exit /b 7' 2>&1 |
-        ForEach-Object {
-            if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() }
-            else { [string]$_ }
-        } |
-        Tee-Object -FilePath $temp | Out-Null
-    $childExit = $LASTEXITCODE
-    $logged = if (Test-Path -LiteralPath $temp) { Get-Content -LiteralPath $temp -Raw } else { '' }
-    if ($childExit -ne 7) { throw "Tee regression test lost child exit code (expected 7, got $childExit)" }
-    if ($logged -notmatch 'SNAPSHOT_STDOUT_TEST') { throw 'Tee regression test did not log stdout' }
-    if ($logged -notmatch 'SNAPSHOT_STDERR_TEST') { throw 'Tee regression test did not log native stderr' }
+    $batText = '@echo off' + [Environment]::NewLine + 'echo SNAPSHOT_STDOUT_TEST' + [Environment]::NewLine + 'echo SNAPSHOT_STDERR_TEST 1>&2' + [Environment]::NewLine + 'exit /b 7' + [Environment]::NewLine
+    [IO.File]::WriteAllText($tempBat, $batText, [Text.Encoding]::ASCII)
+    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $live -BatchPath $tempBat -LogPath $tempLog
+    $runnerExit = $LASTEXITCODE
+    $logged = if (Test-Path -LiteralPath $tempLog) { Get-Content -LiteralPath $tempLog -Raw } else { '' }
+    if ($runnerExit -ne 7) { throw "Live runner returned $runnerExit instead of child exit code 7" }
+    if ($logged -notmatch 'SNAPSHOT_STDOUT_TEST') { throw 'Live runner did not log child stdout' }
+    if ($logged -notmatch 'SNAPSHOT_STDERR_TEST') { throw 'Live runner did not log child stderr' }
 }
 finally {
-    $ErrorActionPreference = $previousPreference
-    Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 Write-Host 'BUILD SCRIPT AUDIT: PASS (contracts + stdout/stderr + exit-code regression test)'
