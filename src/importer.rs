@@ -229,9 +229,9 @@ fn import_jsonl<R:Read>(db:&mut Database,source:i64,reader:R,stats:&mut ImportSt
             db.add_error(source,no,"JSONL line exceeds 8 MiB")?;
             continue;
         }
-        if line.iter().all(|b|b.is_ascii_whitespace()){continue}
-        stats.records_read += 1;
         let json_line = if no == 1 { line.strip_prefix(&[0xEF,0xBB,0xBF]).unwrap_or(&line) } else { &line };
+        if json_line.iter().all(|b|b.is_ascii_whitespace()){continue}
+        stats.records_read += 1;
         let parsed:serde_json::Value=match serde_json::from_slice(json_line){
             Ok(v)=>v,Err(e)=>{stats.errors+=1;db.add_error(source,no,&format!("invalid JSON: {e}"))?;continue}
         };
