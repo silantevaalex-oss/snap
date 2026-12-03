@@ -85,6 +85,8 @@ try {
     foreach ($directory in @('src', 'tests', 'scripts')) {
         New-Item -ItemType Directory -Path (Join-Path $packageRoot $directory) -Force | Out-Null
     }
+    [IO.File]::WriteAllText((Join-Path $packageRoot 'src\app.rs'), 'fixture-app')
+    [IO.File]::WriteAllText((Join-Path $packageRoot 'tests\core_tests.rs'), 'fixture-test')
     foreach ($fileName in @(
         '.gitignore', '.gitattributes', 'Cargo.toml', 'Cargo.lock',
         'rust-toolchain.toml', 'README.md', 'CHANGELOG.md', 'LICENSE',
