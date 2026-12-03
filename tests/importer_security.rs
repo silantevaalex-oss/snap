@@ -137,7 +137,7 @@ fn jsonl_utf8_bom_is_accepted_on_first_record() {
 }
 
 #[test]
-fn text_record_counters_include_invalid_and_oversized_rows() {
+fn text_record_counters_include_invalid_rows() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("addresses.txt");
     let mut bytes = b"1BoatSLRHtKNngkdXEeobR76b53LETtpyT\ninvalid-address\n".to_vec();
