@@ -83,14 +83,30 @@ if errorlevel 1 (
   exit /b 1
 )
 
-if not exist "Cargo.lock" (
-  echo Cargo.lock is missing; resolving and locking dependencies...
-  cargo generate-lockfile
-  if errorlevel 1 exit /b 1
-)
-
 set "CARGO_MODE="
 if exist "vendor\." if exist ".cargo\config.toml" set "CARGO_MODE=--offline"
+
+rem Probe the manifest/lockfile pair without allowing Cargo to mutate the lock.
+rem Regenerate only when the lock is missing or stale, then enforce --locked.
+echo [LOCK] Validate Cargo.lock against Cargo.toml...
+cargo metadata --locked --format-version 1 %CARGO_MODE% >nul 2>nul
+if errorlevel 1 (
+  echo [LOCK] Cargo.lock is missing or stale; resolving a fresh lockfile...
+  if /i "%CARGO_MODE%"=="--offline" (
+    cargo generate-lockfile --offline
+  ) else (
+    cargo generate-lockfile
+  )
+  if errorlevel 1 (
+    echo ERROR: Could not generate a Cargo.lock matching Cargo.toml.
+    exit /b 1
+  )
+)
+cargo metadata --locked --format-version 1 %CARGO_MODE% >nul
+if errorlevel 1 (
+  echo ERROR: Cargo.lock still does not match the manifest or dependencies.
+  exit /b 1
+)
 
 echo [1/4] Apply canonical Rust formatting...
 cargo fmt --all
