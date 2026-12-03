@@ -11,6 +11,15 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Snapshot",
         options,
-        Box::new(|cc| Ok(Box::new(app::SnapshotApp::new(cc)))),
+        Box::new(|cc| {
+            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            let mut style = (*cc.egui_ctx.style()).clone();
+            style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+            style.spacing.button_padding = egui::vec2(10.0, 6.0);
+            style.visuals.window_rounding = egui::Rounding::same(8.0);
+            style.visuals.menu_rounding = egui::Rounding::same(8.0);
+            cc.egui_ctx.set_style(style);
+            Ok(Box::new(app::SnapshotApp::new(cc)))
+        }),
     )
 }
