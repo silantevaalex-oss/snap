@@ -156,6 +156,19 @@ impl SnapshotApp{
             let _=tx.send(result);
         });
     }
+    fn recover_database_async(&mut self, reason: &str) {
+        let path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+        let (tx, rx) = bounded(1);
+        self.startup_rx = Some(rx);
+        self.status = format!("{reason}; восстановление подключения к базе…");
+        thread::spawn(move || {
+            let result = Database::open(&path)
+                .map(|db| (db, discover_known_sources(std::path::Path::new("D:\\baza")).unwrap_or_default()))
+                .map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+    }
+
     fn start_import(&mut self){
         if self.match_rx.is_some() || self.export_rx.is_some() {
             self.status="Дождитесь завершения сопоставления или экспорта".into();
@@ -319,21 +332,14 @@ impl eframe::App for SnapshotApp{
             }
             Some(Ok(Err(error))) => {
                 self.import_rx = None;
-                self.status = format!("Не удалось открыть базу для импорта: {error}");
-                if let Ok(db) = Database::open(&PathBuf::from(&self.data_dir).join("snapshot.sqlite")) {
-                    self.db = Some(db);
-                }
+                self.recover_database_async(&format!("Не удалось открыть базу для импорта: {error}"));
             }
             Some(Err(TryRecvError::Empty)) => {
                 ctx.request_repaint_after(std::time::Duration::from_millis(300));
             }
             Some(Err(TryRecvError::Disconnected)) => {
                 self.import_rx = None;
-                self.status = "Фоновый поток импорта завершился аварийно; проверьте базу и журнал".into();
-                if let Ok(db) = Database::open(&PathBuf::from(&self.data_dir).join("snapshot.sqlite")) {
-                    self.db = Some(db);
-                }
-                self.refresh_sources();
+                self.recover_database_async("Фоновый поток импорта завершился аварийно; проверьте базу и журнал");
             }
             None => {}
         }
@@ -455,7 +461,8 @@ impl eframe::App for SnapshotApp{
                         }
                         ui.add_space(10.0);
                         if ui.add_enabled(ready && !busy && !self.file_path.trim().is_empty(), egui::Button::new("Начать импорт")).clicked() {
-                            self.start_import(); self.page = Page::Monitoring;
+                            self.start_import();
+                            if self.import_rx.is_some() { self.page = Page::Monitoring; }
                         }
                     }
                     Page::Matching => {
