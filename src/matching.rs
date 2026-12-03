@@ -1,8 +1,36 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rusqlite::{params, Connection};
-use std::path::Path;
+use std::{fs::{self, File, OpenOptions}, path::{Path, PathBuf}};
 
 use crate::model::MatchRow;
+
+struct ExportFileGuard {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl ExportFileGuard {
+    fn create(path: &Path) -> Result<(File, Self)> {
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .with_context(|| format!("create export file {}", path.display()))?;
+        Ok((file, Self { path: path.to_path_buf(), keep: false }))
+    }
+
+    fn commit(&mut self) {
+        self.keep = true;
+    }
+}
+
+impl Drop for ExportFileGuard {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
 
 pub fn count_matches(conn:&Connection,left:i64,right:i64)->Result<u64>{
     // Each source has a UNIQUE(source_id, value) index, so DISTINCT is
@@ -22,7 +50,8 @@ pub fn export_matches(conn:&Connection,left:i64,right:i64,path:&Path)->Result<u6
          WHERE a.source_id=?1 AND b.source_id=?2 ORDER BY a.value"
     )?;
     let mut rows=stmt.query(params![left,right])?;
-    let mut w=csv::Writer::from_path(path)?;
+    let (file, mut guard) = ExportFileGuard::create(path)?;
+    let mut w=csv::Writer::from_writer(file);
     w.write_record(["value","left_source_id","right_source_id"])?;
     let mut count=0;
     while let Some(row)=rows.next()?{
@@ -31,6 +60,7 @@ pub fn export_matches(conn:&Connection,left:i64,right:i64,path:&Path)->Result<u6
         count+=1;
     }
     w.flush()?;
+    guard.commit();
     Ok(count)
 }
 
@@ -51,7 +81,7 @@ pub fn export_matches_jsonl(conn:&Connection,left:i64,right:i64,path:&Path)->Res
          WHERE a.source_id=?1 AND b.source_id=?2 ORDER BY a.value"
     )?;
     let mut rows=stmt.query(params![left,right])?;
-    let file=std::fs::File::create(path)?;
+    let (file, mut guard) = ExportFileGuard::create(path)?;
     let mut writer=std::io::BufWriter::new(file);
     let mut count=0;
     while let Some(row)=rows.next()?{
@@ -63,6 +93,7 @@ pub fn export_matches_jsonl(conn:&Connection,left:i64,right:i64,path:&Path)->Res
     }
     use std::io::Write;
     writer.flush()?;
+    guard.commit();
     Ok(count)
 }
 
