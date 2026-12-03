@@ -26,6 +26,7 @@ pub struct SnapshotApp{
     right_id:String,
     match_count:Option<u64>,
     status:String,
+    startup_rx:Option<Receiver<Result<(Database,Vec<DiscoveredFile>),String>>>,
     import_rx:Option<Receiver<Result<(ImportStats,String),String>>>,
     import_stats:Arc<Mutex<ImportStats>>,
     export_path:String,
@@ -41,12 +42,23 @@ impl SnapshotApp{
         let configured=settings_path.as_ref().and_then(|p|std::fs::read_to_string(p).ok()).map(|s|s.trim().to_string()).filter(|s|!s.is_empty());
         let data_dir=std::env::var("SNAPSHOT_DATA_DIR").ok().or(configured).unwrap_or_else(||"D:\\SnapshotData".into());
         let db_path=PathBuf::from(&data_dir).join("snapshot.sqlite");
-        let (db,status)=match Database::open(&db_path){Ok(d)=>(Some(d),"База данных готова".into()),Err(e)=>(None,format!("Ошибка БД: {e}"))};
-        let discovered_files=discover_known_sources(std::path::Path::new("D:\\baza")).unwrap_or_default();
-        let mut app=Self{page:Page::Overview,data_dir:data_dir.clone(),file_path:String::new(),source_name:String::new(),db,sources:vec![],discovered_files,
-            left_id:String::new(),right_id:String::new(),match_count:None,status,import_rx:None,
-            import_stats:Arc::new(Mutex::new(ImportStats::default())),export_path:PathBuf::from(&data_dir).join("matches.csv").display().to_string(),diagnostic_report:String::new(),match_preview:vec![],journal_entries:vec![],import_cancel:Arc::new(AtomicBool::new(false)),import_started:None};
-        app.refresh_sources(); app
+        let (startup_tx,startup_rx)=bounded(1);
+        thread::spawn(move||{
+            let result=Database::open(&db_path)
+                .map(|db|(db,discover_known_sources(std::path::Path::new("D:\\baza")).unwrap_or_default()))
+                .map_err(|error|error.to_string());
+            let _=startup_tx.send(result);
+        });
+        Self{
+            page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
+            db:None,sources:vec![],discovered_files:vec![],startup_rx:Some(startup_rx),
+            left_id:String::new(),right_id:String::new(),match_count:None,
+            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,
+            import_stats:Arc::new(Mutex::new(ImportStats::default())),
+            export_path:PathBuf::from("D:\\SnapshotData\\matches.csv").display().to_string(),
+            diagnostic_report:String::new(),match_preview:vec![],journal_entries:vec![],
+            import_cancel:Arc::new(AtomicBool::new(false)),import_started:None
+        }
     }
     fn refresh_discovery(&mut self){
         self.discovered_files=discover_known_sources(std::path::Path::new("D:\\baza")).unwrap_or_default();
@@ -212,6 +224,26 @@ impl SnapshotApp{
 impl eframe::App for SnapshotApp{
     fn ui(&mut self,ui:&mut egui::Ui,_frame:&mut eframe::Frame){
         let ctx = ui.ctx().clone();
+        let startup_poll=self.startup_rx.as_ref().map(|rx|rx.try_recv());
+        match startup_poll {
+            Some(Ok(Ok((db,files))))=>{
+                self.db=Some(db);
+                self.discovered_files=files;
+                self.startup_rx=None;
+                self.refresh_sources();
+                self.status="Snapshot готов к работе".into();
+            }
+            Some(Ok(Err(error)))=>{
+                self.startup_rx=None;
+                self.status=format!("Не удалось подготовить Snapshot: {error}");
+            }
+            Some(Err(TryRecvError::Disconnected))=>{
+                self.startup_rx=None;
+                self.status="Поток запуска завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None=>{}
+        }
         let import_poll = self.import_rx.as_ref().map(|rx| rx.try_recv());
         match import_poll {
             Some(Ok(result)) => {
