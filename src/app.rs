@@ -78,7 +78,12 @@ impl SnapshotApp{
     }
     fn export_matches_with(&mut self, format: &str) {
         let parsed = self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
-        let mut path = PathBuf::from(self.export_path.trim());
+        let export_base = self.export_path.trim();
+        if export_base.is_empty() {
+            self.status = "Укажите путь для файла экспорта".into();
+            return;
+        }
+        let mut path = PathBuf::from(export_base);
         let extension = match format { "jsonl" => "jsonl", "txt" => "txt", _ => "csv" };
         path.set_extension(extension);
         let result: anyhow::Result<String> = (|| {
