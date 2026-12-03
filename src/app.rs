@@ -2,7 +2,7 @@ use eframe::egui;
 use std::{path::PathBuf, sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}}, thread, time::Instant};
 use crossbeam_channel::{bounded,Receiver,TryRecvError};
 
-use crate::{database::Database, discovery::{discover_known_sources, DiscoveredFile}, importer, matching, diagnostics, model::{ImportStats,SourceInfo,MatchRow}};
+use crate::{database::Database, discovery::{discover_known_sources, DiscoveredFile}, importer, matching, diagnostics, model::{ImportStats,SourceInfo,MatchRow}, resources::ResourceSettings};
 
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Page{Overview,Import,Matching,Results,Monitoring,Journal,Settings}
@@ -43,6 +43,8 @@ pub struct SnapshotApp{
     journal_entries:Vec<String>,
     import_cancel:Arc<AtomicBool>,
     import_started:Option<Instant>,
+    resource_settings:ResourceSettings,
+    resource_settings_status:String,
 }
 impl SnapshotApp{
     pub fn new(_cc:&eframe::CreationContext<'_>)->Self{
@@ -51,6 +53,9 @@ impl SnapshotApp{
         let data_dir=std::env::var("SNAPSHOT_DATA_DIR").ok().or(configured).unwrap_or_else(||"D:\\SnapshotData".into());
         let db_path=PathBuf::from(&data_dir).join("snapshot.sqlite");
         let export_path=PathBuf::from(&data_dir).join("matches.csv").display().to_string();
+        let resource_settings_path=PathBuf::from(&data_dir).join("snapshot.resources.json");
+        let mut resource_settings=std::fs::read_to_string(resource_settings_path).ok().and_then(|json|serde_json::from_str::<ResourceSettings>(&json).ok()).unwrap_or_default();
+        resource_settings.clamp();
         let (startup_tx,startup_rx)=bounded(1);
         thread::spawn(move||{
             let result=Database::open(&db_path)
@@ -66,7 +71,8 @@ impl SnapshotApp{
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
             diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_page:0,result_descending:false,journal_entries:vec![],
-            import_cancel:Arc::new(AtomicBool::new(false)),import_started:None
+            import_cancel:Arc::new(AtomicBool::new(false)),import_started:None,
+            resource_settings,resource_settings_status:"Параметры по умолчанию".into()
         }
     }
     fn refresh_discovery(&mut self){
@@ -290,6 +296,8 @@ impl SnapshotApp{
         self.import_cancel.store(false,Ordering::Relaxed);
         self.import_started=Some(Instant::now());
         let cancel=Arc::clone(&self.import_cancel);
+        let limits=self.resource_settings.clone();
+        importer::set_resource_limits(limits.batch_rows,limits.queue_batches,limits.disk_reserve_mib,limits.cpu_percent);
         self.status="Импорт выполняется в фоновом потоке".into();
         thread::spawn(move||{
             // Move the already-open connection into the worker. Reopening the
@@ -745,8 +753,24 @@ impl eframe::App for SnapshotApp{
                                 if let Some(path) = rfd::FileDialog::new().pick_folder() { self.change_data_dir(path); }
                             }
                         });
+                        ui.add_space(10.0);
+                        ui.heading("Ресурсы ноутбука");
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.label("Применяется к следующему импорту; один парсер и один SQLite writer.");
+                            ui.add(egui::Slider::new(&mut self.resource_settings.cpu_percent,25..=100).suffix("% CPU"));
+                            ui.add(egui::Slider::new(&mut self.resource_settings.batch_rows,1_000..=20_000).step_by(1_000).text("Строк в пакете"));
+                            ui.add(egui::Slider::new(&mut self.resource_settings.queue_batches,1..=4).text("Пакетов в очереди"));
+                            ui.add(egui::Slider::new(&mut self.resource_settings.disk_reserve_mib,256..=8192).step_by(256).text("Резерв диска, MiB"));
+                            if ui.add_enabled(!busy,egui::Button::new("Сохранить ограничения")).clicked() {
+                                self.resource_settings.clamp();
+                                let path=PathBuf::from(&self.data_dir).join("snapshot.resources.json");
+                                let result=serde_json::to_vec_pretty(&self.resource_settings).map_err(std::io::Error::other).and_then(|json|std::fs::write(path,json));
+                                self.resource_settings_status=match result { Ok(())=>"Ограничения сохранены".into(), Err(error)=>format!("Ошибка сохранения: {error}") };
+                            }
+                            ui.label(&self.resource_settings_status);
+                        });
                         ui.add_space(8.0);
-                        ui.label("SQLite WAL · пакетные транзакции · точное сопоставление · приватные ключи и WIF не индексируются.");
+                        ui.label("SQLite WAL · точное сопоставление · приватные ключи и WIF не индексируются.");
                     }
                 }
                 ui.add_space(18.0);
