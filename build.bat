@@ -56,6 +56,21 @@ if errorlevel 1 (
   exit /b 1
 )
 
+if not defined VSCMD_VER (
+  set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+  if exist "%VSWHERE%" (
+    for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"
+    if defined VSINSTALL if exist "%VSINSTALL%\Common7\Tools\VsDevCmd.bat" (
+      call "%VSINSTALL%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+    )
+  )
+)
+where link.exe >nul 2>nul
+if errorlevel 1 (
+  echo ERROR: MSVC linker not found. Install Visual Studio Build Tools with C++ build tools and Windows SDK.
+  exit /b 1
+)
+
 if not exist "Cargo.lock" (
   echo Cargo.lock is missing; resolving and locking dependencies...
   cargo generate-lockfile
