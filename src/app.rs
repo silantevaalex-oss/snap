@@ -240,8 +240,11 @@ impl SnapshotApp{
             return;
         }
 
-        // Full sample inspection is intentionally performed by the worker below.
-        // A multi-megabyte GZIP sample must never stall window event processing.
+        if !self.diagnostic_passed {
+            self.status = "Сначала выполните проверку формата и просмотрите её результат".into();
+            return;
+        }
+        let diagnostic_report = self.diagnostic_report.clone();
         let Some(db)=self.db.take() else {self.status="База данных недоступна".into();return};
         let input_size=std::fs::metadata(&path).map(|m|m.len()).unwrap_or(0);
         let compressed=path.file_name().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase().ends_with(".gz");
@@ -268,27 +271,8 @@ impl SnapshotApp{
             // same database here added latency and another failure point.
             let mut database = db;
             let result = (|| -> anyhow::Result<(ImportStats,String)> {
-                let diagnostic = diagnostics::inspect_file(&path)?;
-                let format_supported = diagnostic.valid_address_samples > 0
-                    && (diagnostic.detected_format.starts_with("JSONL")
-                        || diagnostic.detected_format.starts_with("CSV")
-                        || diagnostic.detected_format.starts_with("TSV")
-                        || diagnostic.detected_format.starts_with("TXT"));
-                let opaque_supported = diagnostic.opaque20_samples > 0
-                    && diagnostic.detected_format.starts_with("HEX");
-                let report = format!(
-                    "Формат: {}\\nУверенность по выборке: {}\\nРазмер: {} байт\\nGZIP: {}\\nПроба обрезана: {}\\nUTF-8 корректен: {}\\nРазделитель: {}\\nЗаголовки: {}\\nСтрок образца: {}\\nВалидных адресов: {}\\nOpaque20: {}\\nОшибок образца: {}\\n{}",
-                    diagnostic.detected_format, diagnostic.confidence, diagnostic.physical_bytes,
-                    diagnostic.gzip, diagnostic.sample_truncated, diagnostic.utf8_valid, diagnostic.delimiter,
-                    diagnostic.headers.join(", "), diagnostic.sample_rows,
-                    diagnostic.valid_address_samples, diagnostic.opaque20_samples,
-                    diagnostic.invalid_samples, diagnostic.notes.join("; ")
-                );
-                if !format_supported && !opaque_supported {
-                    anyhow::bail!("Импорт заблокирован: в диагностической выборке не найдено подтверждённых адресов или opaque20-записей. Проверьте формат и заголовки.");
-                }
                 let stats = importer::import_file_with_progress(&mut database,&path,&name,progress,cancel)?;
-                Ok((stats,report))
+                Ok((stats,diagnostic_report))
             })().map_err(|error|error.to_string());
             let _=tx.send(Ok((result,database)));
         });
