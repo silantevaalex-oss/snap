@@ -174,4 +174,24 @@ mod tests {
         assert_eq!(report.headers.len(), 1);
     }
 
+    #[test]
+    fn does_not_infer_importer_format_from_content_when_extension_is_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("addresses.payload");
+        std::fs::write(&path, "{\"address\":\"1BoatSLRHtKNngkdXEeobR76b53LETtpyT\"}\n").unwrap();
+        let report = inspect_file(&path).unwrap();
+        assert_eq!(report.detected_format, "Не определён");
+        assert_eq!(report.valid_address_samples, 0);
+    }
+
+    #[test]
+    fn txt_extension_is_not_misclassified_as_jsonl_by_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("addresses.txt");
+        std::fs::write(&path, "{\"address\":\"1BoatSLRHtKNngkdXEeobR76b53LETtpyT\"}\n").unwrap();
+        let report = inspect_file(&path).unwrap();
+        assert!(report.detected_format.starts_with("TXT"));
+        assert_eq!(report.valid_address_samples, 0);
+    }
+
 }
