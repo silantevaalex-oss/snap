@@ -8,6 +8,22 @@ pub struct Database {
     pub conn: Connection,
 }
 
+fn normalized_path_key(path: &Path) -> String {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
+    let normalized = if let Ok(path) = std::fs::canonicalize(&absolute) {
+        path
+    } else {
+        let parent = absolute.parent().unwrap_or(Path::new("."));
+        let parent = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+        parent.join(absolute.file_name().unwrap_or_default())
+    };
+    normalized.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
 impl Database {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
@@ -126,6 +142,19 @@ impl Database {
 
     pub fn source_exists(&self, id: i64) -> Result<bool> {
         Ok(self.conn.query_row("SELECT 1 FROM sources WHERE id=?1", [id], |_| Ok(())).optional()?.is_some())
+    }
+
+    /// Prevent result exports from truncating any file already registered as an input source.
+    pub fn is_source_path(&self, path: &Path) -> Result<bool> {
+        let target = normalized_path_key(path);
+        let mut stmt = self.conn.prepare("SELECT path FROM sources")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        for source_path in rows {
+            if normalized_path_key(Path::new(&source_path?)) == target {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub fn recent_errors(&self, limit: usize) -> Result<Vec<(String, i64, String)>> {
