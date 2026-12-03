@@ -304,7 +304,7 @@ impl SnapshotApp{
         self.import_started=Some(Instant::now());
         let cancel=Arc::clone(&self.import_cancel);
         let limits=self.resource_settings.clone();
-        importer::set_resource_limits(limits.batch_rows,limits.queue_batches,limits.disk_reserve_mib,limits.cpu_percent);
+        importer::set_resource_limits(limits.batch_rows,limits.queue_batches,limits.memory_limit_mib,limits.disk_reserve_mib,limits.cpu_percent);
         self.status="Импорт выполняется в фоновом потоке".into();
         thread::spawn(move||{
             // Move the already-open connection into the worker. Reopening the
@@ -786,6 +786,7 @@ impl eframe::App for SnapshotApp{
                             ui.add(egui::Slider::new(&mut self.resource_settings.cpu_percent,25..=100).suffix("% CPU"));
                             ui.add(egui::Slider::new(&mut self.resource_settings.batch_rows,1_000..=20_000).step_by(1_000).text("Строк в пакете"));
                             ui.add(egui::Slider::new(&mut self.resource_settings.queue_batches,1..=4).text("Пакетов в очереди"));
+                            ui.add(egui::Slider::new(&mut self.resource_settings.memory_limit_mib,32..=256).step_by(16).text("Целевой бюджет RAM, MiB"));
                             ui.add(egui::Slider::new(&mut self.resource_settings.disk_reserve_mib,256..=8192).step_by(256).text("Резерв диска, MiB"));
                             if ui.add_enabled(!busy,egui::Button::new("Сохранить ограничения")).clicked() {
                                 self.resource_settings.clamp();
