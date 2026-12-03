@@ -18,6 +18,12 @@ pub struct MatchRow {
     pub value: String,
     pub left_source: i64,
     pub right_source: i64,
+    pub left_field: String,
+    pub right_field: String,
+    pub left_record_no: u64,
+    pub right_record_no: u64,
+    pub left_raw: String,
+    pub right_raw: String,
 }
 
 #[derive(Debug, Clone)]
