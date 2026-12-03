@@ -43,6 +43,45 @@ pub fn count_matches(conn:&Connection,left:i64,right:i64)->Result<u64>{
     Ok(n as u64)
 }
 
+/// Return one bounded page of exact matches, with optional substring filtering.
+pub fn page_matches(
+    conn: &Connection,
+    left: i64,
+    right: i64,
+    query: &str,
+    descending: bool,
+    limit: usize,
+    offset: usize,
+) -> Result<(u64, Vec<MatchRow>)> {
+    let query = query.trim();
+    let total: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM records a
+         INNER JOIN records b ON b.value=a.value
+         WHERE a.source_id=?1 AND b.source_id=?2
+           AND (?3='' OR instr(a.value,?3)>0)",
+        params![left,right,query],
+        |row| row.get(0),
+    )?;
+    let order = if descending { "DESC" } else { "ASC" };
+    let sql = format!(
+        "SELECT a.value FROM records a
+         INNER JOIN records b ON b.value=a.value
+         WHERE a.source_id=?1 AND b.source_id=?2
+           AND (?3='' OR instr(a.value,?3)>0)
+         ORDER BY a.value {order} LIMIT ?4 OFFSET ?5"
+    );
+    let mut statement = conn.prepare(&sql)?;
+    let rows = statement.query_map(
+        params![left,right,query,limit as i64,offset as i64],
+        |row| Ok(MatchRow {
+            value: row.get(0)?,
+            left_source: left,
+            right_source: right,
+        }),
+    )?;
+    Ok((total as u64, rows.collect::<rusqlite::Result<Vec<_>>>()?))
+}
+
 pub fn export_matches(conn:&Connection,left:i64,right:i64,path:&Path)->Result<u64>{
     let mut stmt=conn.prepare(
         "SELECT a.value FROM records a
