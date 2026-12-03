@@ -5,18 +5,19 @@ use std::path::Path;
 use crate::model::MatchRow;
 
 pub fn count_matches(conn:&Connection,left:i64,right:i64)->Result<u64>{
+    // Each source has a UNIQUE(source_id, value) index, so DISTINCT is
+    // redundant and would force an avoidable temporary B-tree on large sets.
     let n:i64=conn.query_row(
-        "SELECT COUNT(*) FROM (
-           SELECT DISTINCT a.value FROM records a
-           INNER JOIN records b ON b.value=a.value
-           WHERE a.source_id=?1 AND b.source_id=?2
-         )",params![left,right],|r|r.get(0))?;
+        "SELECT COUNT(*) FROM records a
+         INNER JOIN records b ON b.value=a.value
+         WHERE a.source_id=?1 AND b.source_id=?2",
+        params![left,right],|r|r.get(0))?;
     Ok(n as u64)
 }
 
 pub fn export_matches(conn:&Connection,left:i64,right:i64,path:&Path)->Result<u64>{
     let mut stmt=conn.prepare(
-        "SELECT DISTINCT a.value FROM records a
+        "SELECT a.value FROM records a
          INNER JOIN records b ON b.value=a.value
          WHERE a.source_id=?1 AND b.source_id=?2 ORDER BY a.value"
     )?;
