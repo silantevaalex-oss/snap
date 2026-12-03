@@ -28,6 +28,8 @@ pub struct SnapshotApp{
     status:String,
     startup_rx:Option<Receiver<Result<(Database,Vec<DiscoveredFile>),String>>>,
     import_rx:Option<Receiver<Result<(Result<(ImportStats,String),String>,Database),String>>>,
+    diagnostic_rx:Option<Receiver<Result<(String,bool),String>>>,
+    diagnostic_passed:bool,
     match_rx:Option<Receiver<Result<(u64,Vec<MatchRow>),String>>>,
     export_rx:Option<Receiver<Result<String,String>>>,
     import_stats:Arc<Mutex<ImportStats>>,
@@ -56,7 +58,7 @@ impl SnapshotApp{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
             db:None,sources:vec![],discovered_files:vec![],startup_rx:Some(startup_rx),
             left_id:String::new(),right_id:String::new(),match_count:None,
-            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,match_rx:None,export_rx:None,
+            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,export_rx:None,
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
             diagnostic_report:String::new(),match_preview:vec![],journal_entries:vec![],
@@ -165,6 +167,49 @@ impl SnapshotApp{
             let result = Database::open(&path)
                 .map(|db| (db, discover_known_sources(std::path::Path::new("D:\\baza")).unwrap_or_default()))
                 .map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+    }
+
+    fn start_diagnostics(&mut self) {
+        if self.import_rx.is_some() || self.match_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() {
+            self.status = "Дождитесь завершения текущей операции".into();
+            return;
+        }
+        let selected = PathBuf::from(self.file_path.trim());
+        if !selected.is_file() {
+            self.status = "Выберите существующий файл".into();
+            return;
+        }
+        let path = match std::fs::canonicalize(&selected) {
+            Ok(path) => path,
+            Err(error) => { self.status = format!("Не удалось определить путь: {error}"); return; }
+        };
+        let name = path.file_name().and_then(|v| v.to_str()).unwrap_or("").to_ascii_lowercase();
+        let logical = name.strip_suffix(".gz").unwrap_or(&name);
+        if ![".csv", ".tsv", ".jsonl", ".ndjson", ".txt", ".hex"].iter().any(|ext| logical.ends_with(ext)) {
+            self.status = "Формат файла не поддерживается".into();
+            return;
+        }
+        self.diagnostic_passed = false;
+        self.diagnostic_report.clear();
+        let (tx, rx) = bounded(1);
+        self.diagnostic_rx = Some(rx);
+        self.status = "Проверка структуры и выборки файла…".into();
+        thread::spawn(move || {
+            let result = diagnostics::inspect_file(&path).map(|d| {
+                let supported = d.valid_address_samples > 0
+                    && (d.detected_format.starts_with("JSONL") || d.detected_format.starts_with("CSV")
+                        || d.detected_format.starts_with("TSV") || d.detected_format.starts_with("TXT"))
+                    || d.opaque20_samples > 0 && d.detected_format.starts_with("HEX");
+                let report = format!(
+                    "Формат: {}\\nУверенность: {}\\nРазмер: {} байт\\nGZIP: {}\\nПроба ограничена: {}\\nUTF-8: {}\\nРазделитель: {}\\nЗаголовки: {}\\nСтрок образца: {}\\nВалидные адреса: {}\\nOpaque20: {}\\nОшибки образца: {}\\n{}",
+                    d.detected_format, d.confidence, d.physical_bytes, d.gzip, d.sample_truncated, d.utf8_valid,
+                    d.delimiter, d.headers.join(", "), d.sample_rows, d.valid_address_samples,
+                    d.opaque20_samples, d.invalid_samples, d.notes.join("; ")
+                );
+                (report, supported)
+            }).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
     }
