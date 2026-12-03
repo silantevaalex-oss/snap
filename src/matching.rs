@@ -40,7 +40,7 @@ pub fn sample_matches(conn:&Connection,left:i64,right:i64,limit:usize)->Result<V
     )?;
     let values=stmt.query_map(params![left,right,limit as i64],|r|r.get::<_,String>(0))?;
     let mut out=Vec::new();
-    for v in values?{out.push(MatchRow{value:v?,left_source:left,right_source:right})}
+    for value in values { out.push(MatchRow{value:value?,left_source:left,right_source:right}); }
     Ok(out)
 }
 
