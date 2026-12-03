@@ -105,12 +105,10 @@ The complete tracked tree on `snapshot-2.0-hardening` was enumerated (26 files):
 
 ## Build-script regression audit (2026-12-04)
 
-- Replaced the previous whole-process output redirection with a dedicated PowerShell runner using `Tee-Object`; output is intended to appear live in the console and be written to `dist\\build-log.txt`.
-- Moved `CARGO_HOME` initialization before the internal worker branch so the interactive and worker paths share the same environment.
-- Added `scripts/verify-build.ps1`: checks required build/offline-preparation steps and runs a regression test that verifies streamed child output is written to a log and a non-zero child exit code survives `Tee-Object`.
-- Added `scripts/build-live.ps1`: launches the batch worker through `cmd.exe`, tees stdout/stderr to the terminal and log, and returns the worker exit code.
-- Hardened `prepare_offline.bat`: checks tool availability, lockfile creation, vendor directory/config creation, and validates dependency resolution with `cargo metadata --locked --offline`.
-- Static contract checks against the committed scripts: **PASS** (10 assertions).
-- Runtime PowerShell regression test and Rust build/tests: **NOT RUN in this environment**; PowerShell, Cargo and rustc are unavailable here. The verifier is wired into the Windows build and will execute before compilation.
-- Follow-up fix after Windows PowerShell 5.1 report: native stderr is now normalized to plain text and treated as ordinary build output (`$ErrorActionPreference = 'Continue'`), so Cargo progress on stderr does not abort dependency resolution. The preflight regression test now covers both stdout and stderr plus preservation of a non-zero child exit code. This fix is committed, but its runtime test still requires Windows PowerShell.
-- No claim is made that a Windows release build has passed.
+- `scripts/build-live.ps1` normalizes Windows PowerShell 5.1 native stderr records to ordinary text, streams output to the console and log, and returns the child `cmd.exe` exit code.
+- The preflight runs the actual live runner against a temporary BAT emitting stdout and stderr and returning exit code 7; the test verifies both log contents and the propagated exit code. This regression test is committed but has not been executed in this environment.
+- `build.bat` no longer replays the entire build log after live streaming, avoiding a second duplicate copy of all compiler output.
+- `prepare_offline.bat` uses the same live runner; after vendoring it runs locked offline metadata validation, formatting, release tests and a release build.
+- Release test/build commands use `--locked`; vendor generation also uses the lockfile.
+- Static inspection of the updated scripts was performed from the committed contents. PowerShell runtime, Cargo, rustfmt and Rust compiler execution remain unavailable in this environment.
+- No claim is made that the PowerShell regression test, Windows Rust tests, release build, EXE launch or package checks have passed.
