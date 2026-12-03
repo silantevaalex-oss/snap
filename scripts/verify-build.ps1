@@ -74,4 +74,63 @@ try {
 finally {
     Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
-Write-Host 'BUILD SCRIPT AUDIT: PASS (contracts + stdout/stderr + exit-code regression test)'
+# Run the real packager against an isolated fixture. This catches PowerShell
+# parsing/runtime failures and validates the produced ZIP and SHA256 manifest
+# before the actual compilation is allowed to start.
+$packageRoot = Join-Path ([IO.Path]::GetTempPath()) ('snapshot-package-' + [guid]::NewGuid().ToString('N'))
+$packageDist = Join-Path $packageRoot 'dist'
+try {
+    New-Item -ItemType Directory -Path $packageDist -Force | Out-Null
+    foreach ($directory in @('src', 'tests', 'scripts')) {
+        New-Item -ItemType Directory -Path (Join-Path $packageRoot $directory) -Force | Out-Null
+    }
+    foreach ($fileName in @(
+        '.gitignore', '.gitattributes', 'Cargo.toml', 'Cargo.lock',
+        'rust-toolchain.toml', 'README.md', 'CHANGELOG.md', 'LICENSE',
+        'SNAPSHOT_2.0_SPEC.md', 'AUDIT_STATUS.md', 'build.bat',
+        'prepare_offline.bat', 'PORTABLE_README.md'
+    )) {
+        [IO.File]::WriteAllText((Join-Path $packageRoot $fileName), "fixture")
+    }
+    Copy-Item -LiteralPath $packager -Destination (Join-Path $packageRoot 'scripts\package-release.ps1')
+    [IO.File]::WriteAllText((Join-Path $packageDist 'snapshot.exe'), 'fixture-executable')
+    [IO.File]::WriteAllText((Join-Path $packageDist 'PORTABLE_README.md'), 'fixture-readme')
+    [IO.File]::WriteAllText((Join-Path $packageDist 'TEST_REPORT.txt'), 'fixture-test-report')
+
+    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File (Join-Path $packageRoot 'scripts\package-release.ps1') -Root $packageRoot
+    $packageExit = $LASTEXITCODE
+    if ($packageExit -ne 0) { throw "Packaging fixture failed with exit code $packageExit" }
+
+    $portableFixture = Join-Path $packageDist 'snapshot-portable.zip'
+    if (-not (Test-Path -LiteralPath $portableFixture -PathType Leaf)) {
+        throw 'Packaging fixture did not create snapshot-portable.zip'
+    }
+    $fixtureArchive = [IO.Compression.ZipFile]::OpenRead($portableFixture)
+    try {
+        $fixtureEntries = @($fixtureArchive.Entries | ForEach-Object { $_.FullName })
+        foreach ($requiredEntry in @('snapshot.exe', 'PORTABLE_README.md')) {
+            if ($fixtureEntries -notcontains $requiredEntry) {
+                throw "Packaging fixture ZIP is missing root entry: $requiredEntry"
+            }
+        }
+        if ($fixtureEntries | Where-Object { $_ -match '/' }) {
+            throw 'Packaging fixture ZIP contains unexpected nested paths'
+        }
+    }
+    finally {
+        $fixtureArchive.Dispose()
+    }
+
+    $fixtureManifest = Get-Content -LiteralPath (Join-Path $packageDist 'SHA256SUMS.txt') -Raw
+    $fixtureHash = (Get-FileHash -LiteralPath (Join-Path $packageDist 'snapshot.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($fixtureManifest -notmatch [regex]::Escape("$fixtureHash  snapshot.exe")) {
+        throw 'Packaging fixture SHA256 manifest does not match snapshot.exe'
+    }
+}
+finally {
+    if (Test-Path -LiteralPath $packageRoot) {
+        Remove-Item -LiteralPath $packageRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Write-Host 'BUILD SCRIPT AUDIT: PASS (build contracts + live-output regression + real packaging fixture)'
