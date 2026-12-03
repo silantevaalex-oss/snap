@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Context, Result};
 use flate2::read::MultiGzDecoder;
+use sha2::{Digest, Sha256};
 use std::{fs::File, io::{BufRead, BufReader, Read}, path::Path, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}};
 
 use crate::{database::Database, model::ImportStats, normalize::{normalize_address, normalize_opaque20_hex, normalize_p2pkh}};
@@ -31,6 +32,9 @@ pub fn import_file_with_progress(
 ) -> Result<ImportStats> {
     let path_text = path.to_string_lossy().to_string();
     let bytes_total = std::fs::metadata(path).map(|m|m.len()).unwrap_or(0);
+    // Hash in bounded memory before creating the source. This also detects
+    // identical datasets copied or renamed to another path.
+    let fingerprint = fingerprint_file(path)?;
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let byte_counter = Arc::new(AtomicU64::new(0));
     let counted_file = CountingReader { inner: file, count: Arc::clone(&byte_counter) };
@@ -63,7 +67,7 @@ pub fn import_file_with_progress(
     } else {
         return Err(anyhow!("unsupported file extension; expected CSV, TSV, JSONL, TXT, HEX, or BIN (optionally GZIP)"));
     };
-    let source_id = db.create_source(source_name, &path_text)?;
+    let source_id = db.create_source_fingerprinted(source_name, &path_text, Some(&fingerprint))?;
     let mut stats = ImportStats { source_id, bytes_total, message: "Import running".into(), ..Default::default() };
     publish_progress(&stats, &progress, &byte_counter);
     let import_result = match format {
@@ -86,6 +90,7 @@ pub fn import_file_with_progress(
     // Index maintenance is best-effort after the data transaction has
     // completed. It must not turn a committed import into a reported failure.
     let optimize_warning = db.optimize().err().map(|error| error.to_string());
+    db.set_source_status(source_id, "completed")?;
     stats.finished = true;
     stats.message = match optimize_warning {
         Some(warning) => format!("Import complete; SQLite optimize warning: {warning}"),
@@ -93,6 +98,18 @@ pub fn import_file_with_progress(
     };
     publish_progress(&stats, &progress, &byte_counter);
     Ok(stats)
+}
+
+fn fingerprint_file(path: &Path) -> Result<String> {
+    let mut file = File::open(path).with_context(|| format!("open {} for fingerprint", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 4 * 1024 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 { break; }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 struct CountingReader<R> {
