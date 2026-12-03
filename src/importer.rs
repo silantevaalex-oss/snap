@@ -1,6 +1,8 @@
 use anyhow::{anyhow, Context, Result};
 use flate2::read::MultiGzDecoder;
 use sha2::{Digest, Sha256};
+use crossbeam_channel::{bounded, Sender};
+use std::thread;
 use std::{fs::File, io::{BufRead, BufReader, Read}, path::Path, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}};
 
 use crate::{database::Database, model::ImportStats, normalize::{normalize_address, normalize_opaque20_hex, normalize_p2pkh}};
@@ -70,11 +72,34 @@ pub fn import_file_with_progress(
     let source_id = db.create_source_fingerprinted(source_name, &path_text, Some(&fingerprint))?;
     let mut stats = ImportStats { source_id, bytes_total, message: "Import running".into(), ..Default::default() };
     publish_progress(&stats, &progress, &byte_counter);
-    let import_result = match format {
-        Format::Delimited(delim) => import_delimited(db, source_id, chained, delim, &mut stats, &progress, &byte_counter, &cancel),
-        Format::Jsonl => import_jsonl(db, source_id, chained, &mut stats, &progress, &byte_counter, &cancel),
-        Format::HexLines | Format::Text => import_lines(db, source_id, chained, format, &mut stats, &progress, &byte_counter, &cancel),
-    };
+    let import_result = thread::scope(|scope| -> Result<()> {
+        let (tx, rx) = bounded::<DbMessage>(4);
+        let writer = scope.spawn(move || -> Result<(u64, u64)> {
+            let mut inserted_total = 0u64;
+            let mut duplicate_total = 0u64;
+            while let Ok(message) = rx.recv() {
+                match message {
+                    DbMessage::Batch(rows) => {
+                        let (inserted, duplicates) = db.insert_batch(source_id, &rows)?;
+                        inserted_total += inserted;
+                        duplicate_total += duplicates;
+                    }
+                    DbMessage::Error(record_no, message) => db.add_error(source_id, record_no, &message)?,
+                }
+            }
+            Ok((inserted_total, duplicate_total))
+        });
+        let parsed = match format {
+            Format::Delimited(delim) => import_delimited(&tx, source_id, chained, delim, &mut stats, &progress, &byte_counter, &cancel),
+            Format::Jsonl => import_jsonl(&tx, source_id, chained, &mut stats, &progress, &byte_counter, &cancel),
+            Format::HexLines | Format::Text => import_lines(&tx, source_id, chained, format, &mut stats, &progress, &byte_counter, &cancel),
+        };
+        drop(tx);
+        let written = writer.join().map_err(|_| anyhow!("SQLite writer thread panicked"))??;
+        stats.records_inserted += written.0;
+        stats.duplicates += written.1;
+        parsed
+    });
     if let Err(error) = import_result {
         db.delete_source(source_id)?;
         stats.bytes_read=byte_counter.load(Ordering::Relaxed);
@@ -134,21 +159,25 @@ fn publish_progress(stats:&ImportStats, progress:&Arc<Mutex<ImportStats>>, bytes
 #[derive(Clone, Copy)]
 enum Format { Delimited(u8), Jsonl, HexLines, Text }
 
-fn push_row(db:&mut Database, source:i64, batch:&mut Vec<(String,String,u64,String)>, stats:&mut ImportStats) -> Result<()> {
+type ImportRow = (String, String, u64, String);
+enum DbMessage { Batch(Vec<ImportRow>), Error(u64, String) }
+fn send_error(sender: &Sender<DbMessage>, record_no: u64, message: impl Into<String>) -> Result<()> {
+    sender.send(DbMessage::Error(record_no, message.into())).map_err(|_| anyhow!("SQLite writer stopped"))
+}
+fn push_row(sender:&Sender<DbMessage>, batch:&mut Vec<ImportRow>) -> Result<()> {
     if batch.len() >= BATCH_SIZE {
-        let (i,d)=db.insert_batch(source,batch)?;
-        stats.records_inserted += i; stats.duplicates += d; batch.clear();
+        sender.send(DbMessage::Batch(std::mem::take(batch))).map_err(|_| anyhow!("SQLite writer stopped"))?;
+        *batch = Vec::with_capacity(BATCH_SIZE);
     }
     Ok(())
 }
-fn flush(db:&mut Database, source:i64, batch:&mut Vec<(String,String,u64,String)>, stats:&mut ImportStats)->Result<()> {
+fn flush(sender:&Sender<DbMessage>, batch:&mut Vec<ImportRow>)->Result<()> {
     if !batch.is_empty() {
-        let (i,d)=db.insert_batch(source,batch)?;
-        stats.records_inserted += i; stats.duplicates += d; batch.clear();
+        sender.send(DbMessage::Batch(std::mem::take(batch))).map_err(|_| anyhow!("SQLite writer stopped"))?;
     }
     Ok(())
 }
-fn add_values(db:&mut Database, source:i64, batch:&mut Vec<(String,String,u64,String)>, stats:&mut ImportStats,
+fn add_values(sender:&Sender<DbMessage>, batch:&mut Vec<ImportRow>, stats:&mut ImportStats,
               raw:&str, no:u64, field:&str)->Result<()> {
     let normalized = if field.starts_with("opaque20_") {
         normalize_opaque20_hex(raw)
@@ -159,10 +188,10 @@ fn add_values(db:&mut Database, source:i64, batch:&mut Vec<(String,String,u64,St
     };
     if let Some(v) = normalized {
         batch.push((v, raw.trim().to_string(), no, field.to_string()));
-        push_row(db, source, batch, stats)?;
+        push_row(sender, batch)?;
     } else if field == "text" {
         stats.errors += 1;
-        db.add_error(source,no,"invalid Base58Check P2PKH address")?;
+        send_error(sender,no,"invalid Base58Check P2PKH address")?;
     }
     Ok(())
 }
@@ -189,7 +218,7 @@ fn read_bounded_line<R:BufRead>(reader:&mut R,line:&mut Vec<u8>)->std::io::Resul
     }
 }
 
-fn import_lines<R:Read>(db:&mut Database,source:i64,reader:R,fmt:Format,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
+fn import_lines<R:Read>(sender:&Sender<DbMessage>,source:i64,reader:R,fmt:Format,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
     let mut reader=BufReader::with_capacity(1024*1024,reader);
     let mut line=Vec::with_capacity(4096);
     let mut batch=Vec::with_capacity(BATCH_SIZE);
@@ -202,7 +231,7 @@ fn import_lines<R:Read>(db:&mut Database,source:i64,reader:R,fmt:Format,stats:&m
         if !valid_line {
             stats.records_read += 1;
             stats.errors += 1;
-            db.add_error(source,no,"line exceeds 8 MiB")?;
+            send_error(sender,no,"line exceeds 8 MiB")?;
             continue;
         }
         let s=match std::str::from_utf8(&line) {
@@ -210,7 +239,7 @@ fn import_lines<R:Read>(db:&mut Database,source:i64,reader:R,fmt:Format,stats:&m
             Err(_) => {
                 stats.records_read += 1;
                 stats.errors += 1;
-                db.add_error(source,no,"invalid UTF-8; expected ASCII-compatible text")?;
+                send_error(sender,no,"invalid UTF-8; expected ASCII-compatible text")?;
                 continue;
             }
         };
@@ -221,17 +250,17 @@ fn import_lines<R:Read>(db:&mut Database,source:i64,reader:R,fmt:Format,stats:&m
         match fmt {
             Format::HexLines => {
                 if normalize_opaque20_hex(value).is_some() {
-                    add_values(db,source,&mut batch,stats,value,no,"opaque20_hex")?;
-                } else { stats.errors+=1; db.add_error(source,no,"expected exactly 40 hexadecimal characters")?; }
+                    add_values(sender,&mut batch,stats,value,no,"opaque20_hex")?;
+                } else { stats.errors+=1; send_error(sender,no,"expected exactly 40 hexadecimal characters")?; }
             },
-            _ => add_values(db,source,&mut batch,stats,value,no,"text")?,
+            _ => add_values(sender,&mut batch,stats,value,no,"text")?,
         }
     }
-    flush(db,source,&mut batch,stats)?;
+    flush(sender,&mut batch)?;
     publish_progress(stats,progress,bytes);
     Ok(())
 }
-fn import_jsonl<R:Read>(db:&mut Database,source:i64,reader:R,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
+fn import_jsonl<R:Read>(sender:&Sender<DbMessage>,source:i64,reader:R,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
     let mut reader=BufReader::with_capacity(1024*1024,reader);
     let mut line=Vec::new();
     let mut batch=Vec::with_capacity(BATCH_SIZE);
@@ -244,14 +273,14 @@ fn import_jsonl<R:Read>(db:&mut Database,source:i64,reader:R,stats:&mut ImportSt
         if !valid_line {
             stats.records_read += 1;
             stats.errors += 1;
-            db.add_error(source,no,"JSONL line exceeds 8 MiB")?;
+            send_error(sender,no,"JSONL line exceeds 8 MiB")?;
             continue;
         }
         let json_line = if no == 1 { line.strip_prefix(&[0xEF,0xBB,0xBF]).unwrap_or(&line) } else { &line };
         if json_line.iter().all(|b|b.is_ascii_whitespace()){continue}
         stats.records_read += 1;
         let parsed:serde_json::Value=match serde_json::from_slice(json_line){
-            Ok(v)=>v,Err(e)=>{stats.errors+=1;db.add_error(source,no,&format!("invalid JSON: {e}"))?;continue}
+            Ok(v)=>v,Err(e)=>{stats.errors+=1;send_error(sender,no,format!("invalid JSON: {e}"))?;continue}
         };
         let mut found=false;
         if let Some(obj)=parsed.as_object(){
@@ -260,21 +289,21 @@ fn import_jsonl<R:Read>(db:&mut Database,source:i64,reader:R,stats:&mut ImportSt
                     found=true;
                     if let Some(norm)=normalize_address(v) {
                         batch.push((norm,v.trim().to_string(),no,(*field).to_string()));
-                        push_row(db,source,&mut batch,stats)?;
+                        push_row(sender,&mut batch)?;
                     } else if !v.trim().is_empty() {
                         stats.errors+=1;
-                        db.add_error(source,no,&format!("invalid Bitcoin address in field {field}"))?;
+                        send_error(sender,no,format!("invalid Bitcoin address in field {field}"))?;
                     }
                 }
             }
         }
-        if !found { stats.errors+=1; db.add_error(source,no,"no supported address fields in JSON object")?; }
+        if !found { stats.errors+=1; send_error(sender,no,"no supported address fields in JSON object")?; }
     }
-    flush(db,source,&mut batch,stats)?;
+    flush(sender,&mut batch)?;
     publish_progress(stats,progress,bytes);
     Ok(())
 }
-fn import_delimited<R:Read>(db:&mut Database,source:i64,reader:R,delimiter:u8,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
+fn import_delimited<R:Read>(sender:&Sender<DbMessage>,source:i64,reader:R,delimiter:u8,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
     let mut rdr=csv::ReaderBuilder::new().delimiter(delimiter).max_record_size(MAX_DELIMITED_RECORD_BYTES).from_reader(reader);
     let headers=rdr.headers()?.clone();
     let indexes:Vec<(usize,String)>=headers.iter().enumerate()
@@ -295,18 +324,18 @@ fn import_delimited<R:Read>(db:&mut Database,source:i64,reader:R,delimiter:u8,st
                     if let Some(v)=record.get(*i) {
                         if let Some(norm)=normalize_address(v){
                             batch.push((norm,v.trim().to_string(),no,field.clone()));
-                            push_row(db,source,&mut batch,stats)?;
+                            push_row(sender,&mut batch)?;
                         } else if !v.trim().is_empty() {
                             stats.errors+=1;
-                            db.add_error(source,no,&format!("invalid Bitcoin address in field {field}"))?;
+                            send_error(sender,no,format!("invalid Bitcoin address in field {field}"))?;
                         }
                     }
                 }
             },
-            Err(e)=>{stats.errors+=1;db.add_error(source,no,&e.to_string())?;}
+            Err(e)=>{stats.errors+=1;send_error(sender,no,e.to_string())?;}
         }
     }
-    flush(db,source,&mut batch,stats)?;
+    flush(sender,&mut batch)?;
     publish_progress(stats,progress,bytes);
     Ok(())
 }
