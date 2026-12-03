@@ -19,6 +19,10 @@ This file is the single current status record. A GitHub commit or static source 
 - Exact-match count and preview run in a worker.
 - CSV, JSONL and TXT export run in a worker and use create-new output semantics; existing files and registered input paths are protected.
 - Import uses bounded line/CSV record sizes, batched SQLite writes, per-source deduplication and cooperative cancellation.
+- Import parsing and SQLite writes now run as separate stages connected by a bounded queue (2 batches × 10,000 rows); the fixed topology uses one parser and one SQLite writer.
+- Every input is fingerprinted with streaming SHA-256 before import. Identical content at a different path is rejected; interrupted imports on the original path can be replayed idempotently.
+- Committed import batches survive cancellation, parser errors and process crashes. A retry replays from byte zero (including GZIP); SQLite uniqueness prevents duplicate records and duplicate error-journal entries.
+- Import writer checks free space on the database volume before every batch and pauses below 256 MiB free space.
 - SQLite WAL, prepared inserts, foreign keys, source-scoped unique index and file-backed temporary storage.
 - GZIP signature checks and multi-member GZIP decompression.
 - Address extraction is restricted to approved address fields. Metadata, private-key and WIF fields are excluded.
@@ -49,7 +53,7 @@ This file is the single current status record. A GitHub commit or static source 
 ### Build and delivery
 - Cargo.lock is not committed to the branch; reproducible dependency resolution is therefore not yet pinned in source control.
 - Vendor/offline dependency bundle is not committed.
-- A dependency-light benchmark harness now covers TXT, CSV and JSONL import (`cargo bench --bench import_bench`); it has not been executed here or on the target laptop, and does not yet cover matching, recovery, resource caps or end-to-end throughput.
+- A dependency-light benchmark harness covers TXT, CSV and JSONL import (`cargo bench --bench import_bench`); it has not been executed here or on the target laptop. Matching/recovery/resource-load benchmarks are still missing.
 - The current UI redesign and all recent source changes have not been compiled or run.
 - No Windows x64 release EXE, portable ZIP, source ZIP, final TEST_REPORT or SHA256SUMS has been verified for this revision.
 
