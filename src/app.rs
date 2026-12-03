@@ -384,8 +384,8 @@ impl eframe::App for SnapshotApp{
                         }
                     },
                     Err(error) if error.contains("import cancelled by user") =>
-                        "Импорт отменён; частичный источник удалён".into(),
-                    Err(error) => format!("Ошибка импорта: {error}"),
+                        "Импорт остановлен; подтверждённые пакеты сохранены. Повторный запуск безопасно переиграет файл с начала.".into(),
+                    Err(error) => format!("Импорт приостановлен; подтверждённые пакеты сохранены для безопасного повтора: {error}"),
                 };
                 self.import_rx = None;
                 self.refresh_sources();
