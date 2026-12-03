@@ -34,11 +34,9 @@ impl Database {
                value TEXT NOT NULL,
                raw_value TEXT NOT NULL,
                record_no INTEGER NOT NULL,
-               field_name TEXT NOT NULL DEFAULT '',
-               UNIQUE(source_id, value, record_no)
+               field_name TEXT NOT NULL DEFAULT ''
              );
              CREATE INDEX IF NOT EXISTS idx_records_value ON records(value);
-             CREATE INDEX IF NOT EXISTS idx_records_source_value ON records(source_id, value);
              CREATE TABLE IF NOT EXISTS import_errors(
                id INTEGER PRIMARY KEY,
                source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
@@ -63,6 +61,9 @@ impl Database {
                  PRAGMA user_version=2;"
             )?;
         }
+        // The unique (source_id, value) index already serves source-scoped
+        // lookups; the older non-unique duplicate index only wastes disk.
+        conn.execute_batch("DROP INDEX IF EXISTS idx_records_source_value;")?;
         Ok(Self { conn })
     }
 
@@ -86,26 +87,31 @@ impl Database {
                  VALUES(?1,?2,?3,?4,?5)"
             )?;
             for (value, raw, record_no, field) in rows {
-                let changed = stmt.execute(params![source_id,value,raw,*record_no as i64,field])?;
+                let record_no = i64::try_from(*record_no)
+                    .context("record number exceeds SQLite INTEGER range")?;
+                let changed = stmt.execute(params![source_id,value,raw,record_no,field])?;
                 if changed == 1 { inserted += 1 } else { duplicates += 1 }
             }
         }
         let last = rows.last().map(|r| r.2).unwrap_or(0);
+        let last = i64::try_from(last).context("checkpoint record number exceeds SQLite INTEGER range")?;
+        let inserted_i64 = i64::try_from(inserted).context("insert count exceeds SQLite INTEGER range")?;
         tx.execute(
             "INSERT INTO checkpoints(source_id,record_no,byte_offset) VALUES(?1,?2,0)
              ON CONFLICT(source_id) DO UPDATE SET record_no=excluded.record_no",
-            params![source_id,last as i64]
+            params![source_id,last]
         )?;
         tx.execute("UPDATE sources SET record_count=record_count+?1 WHERE id=?2",
-                   params![inserted as i64,source_id])?;
+                   params![inserted_i64,source_id])?;
         tx.commit()?;
         Ok((inserted,duplicates))
     }
 
     pub fn add_error(&mut self, source_id: i64, record_no: u64, message: &str) -> Result<()> {
+        let record_no = i64::try_from(record_no).context("error record number exceeds SQLite INTEGER range")?;
         self.conn.execute(
             "INSERT INTO import_errors(source_id,record_no,message) VALUES(?1,?2,?3)",
-            params![source_id,record_no as i64,&message.chars().take(500).collect::<String>()]
+            params![source_id,record_no,&message.chars().take(500).collect::<String>()]
         )?;
         Ok(())
     }
@@ -125,7 +131,8 @@ impl Database {
             "SELECT s.name,e.record_no,e.message FROM import_errors e
              JOIN sources s ON s.id=e.source_id ORDER BY e.id DESC LIMIT ?1"
         )?;
-        let rows = stmt.query_map([limit as i64], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = stmt.query_map([limit], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
