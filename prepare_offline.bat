@@ -60,7 +60,7 @@ if exist ".cargo\config.toml" (
   )
 )
 
-echo [1/3] Resolve and lock dependencies...
+echo [1/5] Resolve and lock dependencies...
 cargo generate-lockfile
 if errorlevel 1 exit /b 1
 if not exist "Cargo.lock" (
