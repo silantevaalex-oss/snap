@@ -53,7 +53,7 @@ This file is the single current status record. A GitHub commit or static source 
 ### Build and delivery
 - Cargo.lock is not committed to the branch; reproducible dependency resolution is therefore not yet pinned in source control.
 - Vendor/offline dependency bundle is not committed.
-- A dependency-light benchmark harness covers TXT, CSV and JSONL import (`cargo bench --bench import_bench`); it has not been executed here or on the target laptop. Matching/recovery/resource-load benchmarks are still missing.
+- Reproducible benchmark targets now cover TXT/CSV/JSONL import, exact-match count and paginated result query, and import system load with sampled process peak RSS/CPU (`cargo bench --locked --bench import_bench`, `matching_bench`, `system_load_bench`). They are committed but have not yet passed CI or been measured on the target laptop.
 - The current UI redesign and all recent source changes have not been compiled or run.
 - No Windows x64 release EXE, portable ZIP, source ZIP, final TEST_REPORT or SHA256SUMS has been verified for this revision.
 
