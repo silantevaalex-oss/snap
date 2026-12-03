@@ -57,5 +57,6 @@ fn main() {
     run_case(&root, "txt", "txt", rows, |i| ADDRESSES[i % ADDRESSES.len()].to_string());
     run_case(&root, "csv", "csv", rows, |i| if i == 0 { "address,sequence".to_string() } else { format!("{},{}", ADDRESSES[i % ADDRESSES.len()], i) });
     run_case(&root, "jsonl", "jsonl", rows, |i| format!("{{\"address\":\"{}\",\"local_id\":{i}}}", ADDRESSES[i % ADDRESSES.len()]));
+    run_case(&root, "hex_unique", "hex", rows, |i| format!("{i:040x}"));
     let _ = fs::remove_dir_all(root);
 }
