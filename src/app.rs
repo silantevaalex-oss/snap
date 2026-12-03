@@ -344,174 +344,255 @@ impl eframe::App for SnapshotApp{
             }
             None => {}
         }
-        egui::Panel::top("top").show(ui,|ui|{
-            ui.horizontal(|ui|{
-                ui.heading("Snapshot");
-                ui.separator();
-                ui.label("Потоковый импорт · локальная индексация · точное сопоставление");
+        let busy = self.import_rx.is_some() || self.match_rx.is_some() || self.export_rx.is_some();
+        let records: i64 = self.sources.iter().map(|s| s.record_count).sum();
+        let ready = self.db.is_some();
+        egui::Panel::top("top").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading(egui::RichText::new("SNAPSHOT").size(21.0).strong());
+                ui.label(egui::RichText::new("DATA WORKSPACE").small().color(egui::Color32::GRAY));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let color = if busy { egui::Color32::YELLOW } else if ready { egui::Color32::LIGHT_GREEN } else { egui::Color32::GRAY };
+                    ui.label(egui::RichText::new(&self.status).color(color).small());
+                });
             });
         });
-        egui::Panel::left("navigation").resizable(false).default_size(155.0).show(ui,|ui|{
-            ui.heading("Разделы"); ui.separator();
-            for (page,label) in Page::all(){if ui.selectable_label(self.page==page,label).clicked(){self.page=page;}}
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min),|ui|{ui.separator();ui.label("Snapshot 2.0 · локально");});
+        egui::Panel::left("navigation").resizable(false).default_size(180.0).show(ui, |ui| {
+            ui.add_space(12.0);
+            ui.label(egui::RichText::new("WORKSPACE").small().color(egui::Color32::GRAY));
+            ui.add_space(8.0);
+            for (page, label) in Page::all() {
+                if ui.selectable_label(self.page == page, format!("   {label}")).clicked() { self.page = page; }
+            }
+            ui.add_space(20.0);
+            ui.separator();
+            ui.label(if ready { "● База подключена" } else { "◌ Подключение…" });
+            ui.label(format!("{} источников", self.sources.len()));
+            ui.label(format!("{records} записей"));
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                ui.separator();
+                ui.label(egui::RichText::new("SNAPSHOT 2.0 · LOCAL").small().color(egui::Color32::GRAY));
+            });
         });
-        egui::CentralPanel::default().show(ui,|ui|{
-            match self.page{
-                Page::Overview=>{
-                    ui.heading("Обзор");
-                    ui.label(format!("Каталог данных: {}",self.data_dir));
-                    ui.label(format!("Источников: {}",self.sources.len()));
-                    let total:i64=self.sources.iter().fold(0i64,|sum,s|sum.saturating_add(s.record_count));
-                    ui.label(format!("Записей в индексе: {total}"));
-                    ui.separator(); ui.label(&self.status);
-                    ui.label("Импортируйте два набора данных, затем сравните их на вкладке «Сопоставление».");
-                },
-                Page::Import=>{
-                    ui.heading("Импорт данных");
-                    ui.label("Файл CSV / TSV / JSONL / TXT / HEX, в том числе GZIP. BIN отключён до подтверждения формата.");
-                    ui.horizontal(|ui|{
-                        ui.label("Автообнаружение D:\\baza");
-                        if ui.button("Обновить список").clicked(){self.refresh_discovery();}
-                    });
-                    for file in self.discovered_files.clone(){
-                        ui.horizontal(|ui|{
-                            if ui.button("Проверить").clicked(){self.file_path=file.path.display().to_string();self.diagnostic_report.clear();}
-                            if file.supported && ui.button("Выбрать").clicked(){self.file_path=file.path.display().to_string();self.diagnostic_report.clear();}
-                            ui.label(format!("{} · {} байт · {}",file.name,file.size_bytes,file.note));
+        egui::CentralPanel::default().show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.add_space(8.0);
+                match self.page {
+                    Page::Overview => {
+                        ui.heading("Рабочая панель");
+                        ui.label("Импортируйте наборы, находите точные пересечения и экспортируйте результат.");
+                        ui.add_space(12.0);
+                        ui.columns(3, |cols| {
+                            let metrics = [
+                                ("ИСТОЧНИКИ", self.sources.len().to_string()),
+                                ("ЗАПИСИ В ИНДЕКСЕ", records.to_string()),
+                                ("СОВПАДЕНИЯ", self.match_count.map(|n| n.to_string()).unwrap_or_else(|| "—".into()))
+                            ];
+                            for (i, col) in cols.iter_mut().enumerate() {
+                                egui::Frame::group(col.style()).show(col, |ui| {
+                                    ui.set_min_height(76.0);
+                                    ui.label(egui::RichText::new(metrics[i].0).small().color(egui::Color32::GRAY));
+                                    ui.heading(egui::RichText::new(&metrics[i].1).size(26.0));
+                                });
+                            }
+                        });
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("＋ Добавить данные").clicked() { self.page = Page::Import; }
+                            if ui.button("⇄ Сопоставить").clicked() { self.page = Page::Matching; }
+                            if ui.button("↓ Результаты").clicked() { self.page = Page::Results; }
+                        });
+                        ui.add_space(14.0);
+                        ui.heading("Источники");
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            if self.sources.is_empty() {
+                                ui.vertical_centered(|ui| {
+                                    ui.add_space(12.0);
+                                    ui.label(egui::RichText::new("Здесь пока пусто").strong());
+                                    ui.label("Добавьте первый файл, чтобы создать источник данных.");
+                                    if ui.button("Выбрать файл").clicked() { self.page = Page::Import; }
+                                    ui.add_space(12.0);
+                                });
+                            } else {
+                                egui::Grid::new("sources_overview").striped(true).show(ui, |ui| {
+                                    ui.strong("Источник"); ui.strong("Записей"); ui.strong("ID"); ui.end_row();
+                                    for source in &self.sources {
+                                        ui.label(&source.name); ui.label(source.record_count.to_string());
+                                        ui.monospace(format!("#{}", source.id)); ui.end_row();
+                                    }
+                                });
+                            }
+                        });
+                        ui.add_space(12.0);
+                        ui.label(format!("Хранилище: {}", self.data_dir));
+                    }
+                    Page::Import => {
+                        ui.heading("Импорт источника");
+                        ui.label("Формат проверяется автоматически в фоновом потоке до записи в индекс.");
+                        ui.add_space(10.0);
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.label(egui::RichText::new("ШАГ 1 · ФАЙЛ").small().strong().color(egui::Color32::GRAY));
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(&mut self.file_path).hint_text("Путь к CSV / TSV / JSONL / TXT / HEX").desired_width(f32::INFINITY));
+                                if ui.button("Обзор…").clicked() {
+                                    if let Some(p) = rfd::FileDialog::new().pick_file() { self.file_path = p.display().to_string(); self.diagnostic_report.clear(); }
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Имя источника");
+                                ui.add(egui::TextEdit::singleline(&mut self.source_name).hint_text("Автоматически").desired_width(250.0));
+                            });
+                            ui.add_space(8.0);
+                            ui.label(egui::RichText::new("ШАГ 2 · ОБНАРУЖЕННЫЕ ФАЙЛЫ · D:\\baza").small().strong().color(egui::Color32::GRAY));
+                            ui.horizontal(|ui| {
+                                if ui.button("Обновить список").clicked() { self.refresh_discovery(); }
+                                ui.label("Найденные файлы не импортируются без подтверждения.");
+                            });
+                            for file in self.discovered_files.clone() {
+                                ui.horizontal(|ui| {
+                                    ui.label("▤");
+                                    ui.label(format!("{} · {} байт", file.name, file.size_bytes));
+                                    if ui.small_button("Выбрать").clicked() { self.file_path = file.path.display().to_string(); self.diagnostic_report.clear(); }
+                                });
+                            }
+                        });
+                        if !self.diagnostic_report.is_empty() {
+                            ui.add_space(8.0);
+                            egui::Frame::group(ui.style()).show(ui, |ui| { ui.strong("Диагностика"); ui.label(&self.diagnostic_report); });
+                        }
+                        ui.add_space(10.0);
+                        if ui.add_enabled(ready && !busy && !self.file_path.trim().is_empty(), egui::Button::new("Начать импорт")).clicked() {
+                            self.start_import(); self.page = Page::Monitoring;
+                        }
+                    }
+                    Page::Matching => {
+                        ui.heading("Точное сопоставление");
+                        ui.label("Выберите два источника. Совпадение подтверждается запросом к SQLite.");
+                        let sources = self.sources.clone();
+                        let label = |id: &str| id.parse::<i64>().ok()
+                            .and_then(|n| sources.iter().find(|s| s.id == n))
+                            .map(|s| format!("{} · {} записей", s.name, s.record_count))
+                            .unwrap_or_else(|| "Выберите источник".into());
+                        ui.add_space(10.0);
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label("ИСТОЧНИК A");
+                                    egui::ComboBox::from_id_salt("source_a").selected_text(label(&self.left_id)).show_ui(ui, |ui| {
+                                        for s in &sources { ui.selectable_value(&mut self.left_id, s.id.to_string(), format!("{} · #{}", s.name, s.id)); }
+                                    });
+                                });
+                                ui.add_space(12.0);
+                                ui.vertical(|ui| {
+                                    ui.label("ИСТОЧНИК B");
+                                    egui::ComboBox::from_id_salt("source_b").selected_text(label(&self.right_id)).show_ui(ui, |ui| {
+                                        for s in &sources { ui.selectable_value(&mut self.right_id, s.id.to_string(), format!("{} · #{}", s.name, s.id)); }
+                                    });
+                                });
+                            });
+                            let pair = self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
+                            let valid = pair.map(|(a,b)| a != b).unwrap_or(false) && sources.len() > 1;
+                            if ui.add_enabled(valid && !busy, egui::Button::new("Найти совпадения")).clicked() {
+                                let (left,right) = pair.unwrap();
+                                let path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+                                let (tx,rx) = bounded(1);
+                                self.match_rx = Some(rx); self.match_count = None; self.match_preview.clear();
+                                self.status = "Сопоставление выполняется…".into();
+                                thread::spawn(move || {
+                                    let result = (|| -> anyhow::Result<(u64,Vec<MatchRow>)> {
+                                        let db = Database::open(&path)?;
+                                        if !db.source_exists(left)? || !db.source_exists(right)? { anyhow::bail!("источник не существует"); }
+                                        Ok((matching::count_matches(&db.conn,left,right)?, matching::sample_matches(&db.conn,left,right,100)?))
+                                    })().map_err(|e| e.to_string());
+                                    let _ = tx.send(result);
+                                });
+                                self.page = Page::Results;
+                            }
+                        });
+                        ui.add_space(10.0);
+                        ui.heading("Доступные наборы");
+                        for source in &sources { ui.label(format!("{}  ·  {} записей  ·  #{}", source.name, source.record_count, source.id)); }
+                    }
+                    Page::Results => {
+                        ui.heading("Результаты сопоставления");
+                        ui.add_space(8.0);
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.label(egui::RichText::new("ТОЧНЫХ СОВПАДЕНИЙ").small().color(egui::Color32::GRAY));
+                            ui.heading(egui::RichText::new(self.match_count.map(|n| n.to_string()).unwrap_or_else(|| "Ожидание результата…".into())).size(30.0));
+                            ui.label(format!("A: {}    B: {}", label(&self.left_id), label(&self.right_id)));
+                        });
+                        ui.add_space(8.0);
+                        ui.label("Файл экспорта");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut self.export_path).desired_width(f32::INFINITY));
+                            if ui.button("Папка…").clicked() {
+                                if let Some(p) = rfd::FileDialog::new().pick_folder() { self.export_path = p.join("matches.csv").display().to_string(); }
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            let enabled = self.match_count.is_some() && !busy;
+                            if ui.add_enabled(enabled, egui::Button::new("Экспорт CSV")).clicked() { self.export_matches_with("csv"); }
+                            if ui.add_enabled(enabled, egui::Button::new("Экспорт JSONL")).clicked() { self.export_matches_with("jsonl"); }
+                            if ui.add_enabled(enabled, egui::Button::new("Экспорт TXT")).clicked() { self.export_matches_with("txt"); }
+                        });
+                        ui.add_space(10.0);
+                        ui.heading("Предпросмотр");
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            if self.match_preview.is_empty() { ui.label("Пока нет строк. Запустите сопоставление."); }
+                            else { for row in &self.match_preview { ui.monospace(&row.value); } }
                         });
                     }
-                    ui.horizontal(|ui|{
-                        if ui.text_edit_singleline(&mut self.file_path).changed(){self.diagnostic_report.clear();}
-                        if ui.button("Выбрать файл…").clicked(){
-                            if let Some(p)=rfd::FileDialog::new().pick_file(){self.file_path=p.display().to_string();self.diagnostic_report.clear();}
-                        }
-                    });
-                    ui.horizontal(|ui|{ui.label("Имя источника");ui.text_edit_singleline(&mut self.source_name);});
-                    ui.label("Формат проверяется автоматически в фоновом потоке перед импортом.");
-                    if !self.diagnostic_report.is_empty() {
-                        ui.separator();
-                        ui.label(&self.diagnostic_report);
-                    }
-                    if ui.button("Начать импорт").clicked() && self.import_rx.is_none(){self.start_import();}
-                    ui.separator(); ui.label(&self.status);
-                },
-                Page::Matching=>{
-                    ui.heading("Точное сопоставление");
-                    ui.label("Выберите два набора ниже. Ручной ввод ID оставлен для расширенного сценария.");
-                    ui.horizontal(|ui|{ui.label("Источник A");ui.text_edit_singleline(&mut self.left_id);ui.label("Источник B");ui.text_edit_singleline(&mut self.right_id);});
-                    egui::ScrollArea::vertical().max_height(190.0).show(ui,|ui|{
-                        for source in &self.sources {
-                            ui.horizontal(|ui|{
-                                ui.label(format!("#{} · {} · {} записей",source.id,source.name,source.record_count));
-                                if ui.small_button("Назначить A").clicked(){self.left_id=source.id.to_string();}
-                                if ui.small_button("Назначить B").clicked(){self.right_id=source.id.to_string();}
+                    Page::Monitoring => {
+                        ui.heading("Мониторинг");
+                        let stats = self.import_stats.lock().ok().map(|s| s.clone()).unwrap_or_default();
+                        let elapsed = self.import_started.map(|t| t.elapsed().as_secs_f64().max(0.001)).unwrap_or(0.0);
+                        let speed = if elapsed > 0.0 { stats.bytes_read as f64 / 1048576.0 / elapsed } else { 0.0 };
+                        let progress = if stats.bytes_total > 0 { (stats.bytes_read as f32 / stats.bytes_total as f32).clamp(0.0,1.0) } else { 0.0 };
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(if busy { "● ОПЕРАЦИЯ ВЫПОЛНЯЕТСЯ" } else { "○ НЕТ АКТИВНЫХ ОПЕРАЦИЙ" });
+                                if self.import_rx.is_some() && ui.button("Отменить импорт").clicked() { self.import_cancel.store(true,Ordering::Relaxed); }
                             });
-                        }
-                    });
-                    if ui.button("Найти точные совпадения").clicked() && self.match_rx.is_none() && self.import_rx.is_none() && self.export_rx.is_none(){
-                        let parsed=self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
-                        if let Some((left,right))=parsed.filter(|(left,right)|left!=right) {
-                            let db_path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
-                            let (tx,rx)=bounded(1);
-                            self.match_rx=Some(rx);
-                            self.match_count=None;
-                            self.match_preview.clear();
-                            self.status="Сопоставление выполняется в фоновом потоке…".into();
-                            thread::spawn(move||{
-                                let result=(||->anyhow::Result<(u64,Vec<MatchRow>)>{
-                                    let db=Database::open(&db_path)?;
-                                    if !db.source_exists(left)? || !db.source_exists(right)? {
-                                        anyhow::bail!("указан несуществующий источник");
-                                    }
-                                    let count=matching::count_matches(&db.conn,left,right)?;
-                                    let rows=matching::sample_matches(&db.conn,left,right,50)?;
-                                    Ok((count,rows))
-                                })().map_err(|error|error.to_string());
-                                let _=tx.send(result);
+                            ui.add(egui::ProgressBar::new(progress).show_percentage());
+                            ui.columns(4, |cols| {
+                                let values = [("ПРОЧИТАНО",format!("{:.1} MiB",stats.bytes_read as f64/1048576.0)),
+                                    ("СКОРОСТЬ",format!("{speed:.2} MiB/s")),("СТРОК",stats.records_read.to_string()),
+                                    ("ДОБАВЛЕНО",stats.records_inserted.to_string())];
+                                for (i,col) in cols.iter_mut().enumerate() { col.label(egui::RichText::new(values[i].0).small().color(egui::Color32::GRAY)); col.heading(&values[i].1); }
                             });
-                        } else {
-                            self.status="Укажите ID двух разных источников".into();
-                        }
+                            ui.label(format!("Дубликаты: {} · ошибки: {} · {}",stats.duplicates,stats.errors,stats.message));
+                        });
+                        ui.label(&self.status);
                     }
-                    if let Some(n)=self.match_count{ui.strong(format!("Уникальных совпадений: {n}"));}
-                    egui::ScrollArea::vertical().max_height(360.0).show(ui,|ui|{
-                        for row in &self.match_preview { ui.monospace(&row.value); }
-                    });
-                },
-                Page::Results=>{
-                    ui.heading("Результаты");
-                    ui.label("Экспортируйте точные совпадения между выбранными источниками.");
-                    ui.text_edit_singleline(&mut self.export_path);
-                    ui.horizontal(|ui|{
-                        if ui.button("CSV").clicked() {
-                            self.export_matches_with("csv");
-                        }
-                        if ui.button("JSONL").clicked() {
-                            self.export_matches_with("jsonl");
-                        }
-                        if ui.button("TXT").clicked() {
-                            self.export_matches_with("txt");
-                        }
-                    });
-                    ui.label(&self.status);
-                },
-                Page::Monitoring=>{
-                    ui.heading("Мониторинг");
-                    ui.label("Импорт выполняется в отдельном потоке; интерфейс остаётся отзывчивым.");
-                    if self.import_rx.is_some() && ui.button("Отменить импорт").clicked() {
-                        self.import_cancel.store(true,Ordering::Relaxed);
-                    }
-                    if let Ok(stats)=self.import_stats.lock() {
-                        ui.label(format!("Прочитано: {} / {} байт",stats.bytes_read,stats.bytes_total));
-                        if let Some(started)=self.import_started {
-                            let elapsed=started.elapsed().as_secs_f64().max(0.001);
-                            let mbps=stats.bytes_read as f64/1024.0/1024.0/elapsed;
-                            ui.label(format!("Скорость чтения: {:.2} MiB/s · прошло: {:.0} сек.",mbps,elapsed));
-                            if stats.bytes_total>stats.bytes_read && stats.bytes_read>0 {
-                                let rate=stats.bytes_read as f64/elapsed;
-                                let eta=(stats.bytes_total-stats.bytes_read) as f64/rate.max(1.0);
-                                ui.label(format!("Оценка до конца чтения: {:.0} сек.",eta));
+                    Page::Journal => {
+                        ui.horizontal(|ui| {
+                            ui.heading("Журнал ошибок");
+                            if ui.button("Обновить").clicked() {
+                                self.journal_entries = self.db.as_ref().and_then(|d| d.recent_errors(500).ok()).unwrap_or_default()
+                                    .into_iter().map(|(source,no,message)| format!("{source} · запись {no} · {message}")).collect();
                             }
-                        }
-                        ui.label(format!("Строк: {} · добавлено: {} · дубликатов: {} · ошибок: {}",
-                            stats.records_read,stats.records_inserted,stats.duplicates,stats.errors));
-                        let fraction=if stats.bytes_total>0 {(stats.bytes_read as f32/stats.bytes_total as f32).clamp(0.0,1.0)} else {0.0};
-                        ui.add(egui::ProgressBar::new(fraction).show_percentage());
-                        ui.label(&stats.message);
+                        });
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            if self.journal_entries.is_empty() { ui.label("Нет загруженных записей журнала."); }
+                            else { for entry in &self.journal_entries { ui.label(entry); } }
+                        });
                     }
-                    ui.label(&self.status);
-                },
-                Page::Journal=>{
-                    ui.heading("Журнал ошибок импорта");
-                    if ui.button("Обновить журнал").clicked() {
-                        self.journal_entries = self.db.as_ref().and_then(|d|d.recent_errors(500).ok())
-                            .unwrap_or_default().into_iter()
-                            .map(|(source,no,message)|format!("{source} · запись {no} · {message}")).collect();
+                    Page::Settings => {
+                        ui.heading("Настройки хранилища");
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.label("КАТАЛОГ ДАННЫХ");
+                            ui.monospace(&self.data_dir);
+                            let free = fs2::available_space(PathBuf::from(&self.data_dir).as_path()).unwrap_or(0);
+                            ui.label(format!("Свободно: {:.1} GiB", free as f64 / 1073741824.0));
+                            if ui.add_enabled(!busy && self.startup_rx.is_none(), egui::Button::new("Изменить каталог…")).clicked() {
+                                if let Some(path) = rfd::FileDialog::new().pick_folder() { self.change_data_dir(path); }
+                            }
+                        });
+                        ui.add_space(8.0);
+                        ui.label("SQLite WAL · пакетные транзакции · точное сопоставление · приватные ключи и WIF не индексируются.");
                     }
-                    egui::ScrollArea::vertical().show(ui,|ui|{
-                        for entry in &self.journal_entries { ui.label(entry); }
-                    });
-                    ui.label(&self.status);
-                },
-                Page::Settings=>{
-                    ui.heading("Настройки");
-                    ui.label("Каталог базы, временных файлов и экспортов:");
-                    ui.label(&self.data_dir);
-                    let free=fs2::available_space(PathBuf::from(&self.data_dir).as_path()).unwrap_or(0);
-                    ui.label(format!("Свободно на диске: {} GiB",free/1024/1024/1024));
-                    ui.label("Проверка перед импортом: минимум 1 GiB для GZIP; для обычных файлов — 3× размер файла + 512 MiB.");
-                    if ui.button("Выбрать каталог данных…").clicked() {
-                        if let Some(path)=rfd::FileDialog::new().pick_folder() { self.change_data_dir(path); }
-                    }
-                    ui.label("Настройка сохраняется рядом с EXE в snapshot.settings; переменная SNAPSHOT_DATA_DIR имеет приоритет.");
-                    ui.label("Рекомендуемый путь для этой конфигурации: D:\\SnapshotData");
-                    ui.label("SQLite: WAL · synchronous=NORMAL · cache_size=64 MiB.");
                 }
-            }
-            ui.separator();
-            ui.collapsing("Источники",|ui|{
-                for s in &self.sources{ui.label(format!("#{} · {} · {} записей",s.id,s.name,s.record_count));}
+                ui.add_space(18.0);
             });
         });
     }
