@@ -174,9 +174,10 @@ impl Database {
         Ok(())
     }
 
-    #[cfg(test)]
+    #[doc(hidden)]
     pub fn add_one_for_test(&mut self, source_id:i64, value:&str, no:u64) -> Result<()> {
-        let norm = normalize_value(value).unwrap();
+        let norm = normalize_value(value)
+            .ok_or_else(|| anyhow::anyhow!("invalid fixture value"))?;
         self.insert_batch(source_id, &[(norm,value.to_string(),no,"test".into())])?;
         Ok(())
     }
