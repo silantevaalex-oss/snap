@@ -26,14 +26,25 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let mut probe = BufReader::new(file);
     let gzip = probe.fill_buf()?.starts_with(&[0x1f, 0x8b]);
+    let file_name = path.file_name().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
+    if file_name.ends_with(".gz") && !gzip {
+        return Err(anyhow::anyhow!("file has .gz extension but GZIP signature is missing"));
+    }
     let reader: Box<dyn Read> = if gzip { Box::new(MultiGzDecoder::new(probe)) } else { Box::new(probe) };
     let mut sample = Vec::with_capacity(SAMPLE_LIMIT);
     reader.take((SAMPLE_LIMIT + 1) as u64).read_to_end(&mut sample)?;
     let truncated = sample.len() > SAMPLE_LIMIT;
     sample.truncate(SAMPLE_LIMIT);
+    // Do not classify a partial trailing line as a malformed record.
+    if truncated {
+        if let Some(last_newline) = sample.iter().rposition(|byte| *byte == b'\n') {
+            sample.truncate(last_newline + 1);
+        } else {
+            sample.clear();
+        }
+    }
     let text = String::from_utf8_lossy(&sample);
     let first = text.lines().find(|line| !line.trim().is_empty()).unwrap_or("");
-    let file_name = path.file_name().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
     let lower = file_name.strip_suffix(".gz").unwrap_or(&file_name).to_owned();
     let mut result = FileDiagnostic {
         path: path.display().to_string(),
@@ -77,7 +88,7 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
         if let Ok(headers) = csv.headers() {
             result.headers = headers.iter().map(str::to_owned).collect();
             let indexes: Vec<usize> = result.headers.iter().enumerate()
-                .filter(|(_,h)| ["address","legacy","legacy_uncompressed","nested_segwit","native_segwit"].contains(&h.trim().to_ascii_lowercase().as_str()))
+                .filter(|(_,h)| ["address","legacy","legacy_uncompressed","nested_segwit","native_segwit"].contains(&h.trim_start_matches('\u{feff}').trim().to_ascii_lowercase().as_str()))
                 .map(|(i,_)|i).collect();
             for row in csv.records().take(200) {
                 if let Ok(row) = row {
