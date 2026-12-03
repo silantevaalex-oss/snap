@@ -95,13 +95,13 @@ impl Database {
         // A canonical input path may be indexed only once. This prevents an
         // accidental second import from creating a parallel source and
         // inflating counts; users must remove the old source before reimport.
-        let exists: bool = self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sources WHERE path=?1)",
-            [path],
-            |row| row.get(0),
-        )?;
-        if exists {
-            anyhow::bail!("этот файл уже зарегистрирован как источник; удалите старый источник перед повторным импортом");
+        let candidate_key = normalized_path_key(Path::new(path));
+        let mut statement = self.conn.prepare("SELECT path FROM sources")?;
+        let existing_paths = statement.query_map([], |row| row.get::<_, String>(0))?;
+        for existing in existing_paths {
+            if normalized_path_key(Path::new(&existing?)) == candidate_key {
+                anyhow::bail!("этот файл уже зарегистрирован как источник; удалите старый источник перед повторным импортом");
+            }
         }
         self.conn.execute("INSERT INTO sources(name,path) VALUES(?1,?2)", params![name,path])?;
         Ok(self.conn.last_insert_rowid())
