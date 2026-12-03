@@ -40,7 +40,7 @@ the Matching page to compare two source IDs.
   `legacy_uncompressed`, `nested_segwit`, `native_segwit`, `wif`, `balance`.
   Address-like fields become searchable values. `balance` is preserved as raw source
   text and is not assigned an assumed unit.
-- JSONL: extracts known string fields from each JSON object.
+- JSONL: extracts only `address`, `legacy`, `legacy_uncompressed`, `nested_segwit`, and `native_segwit` string fields. It does not treat `value`, WIF, or private-key fields as addresses.
 - TXT: one trimmed non-empty value per line.
 - HEX: one 40-character hex record per line is treated as an opaque 20-byte value.
 - BIN: fixed 20-byte records, stored as opaque hex values.
