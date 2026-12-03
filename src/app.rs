@@ -317,9 +317,19 @@ impl eframe::App for SnapshotApp{
                             }
                             _ => None,
                         };
-                        self.match_count=valid_ids.and_then(|(a,b)|self.db.as_ref().and_then(|d|matching::count_matches(&d.conn,a,b).ok()));
-                        self.match_preview=valid_ids.and_then(|(a,b)|self.db.as_ref().and_then(|d|matching::sample_matches(&d.conn,a,b,50).ok())).unwrap_or_default();
-                        self.status=if self.match_count.is_some(){"Сопоставление завершено".into()}else{"Проверьте: нужны два разных существующих ID источников и доступная база".into()};
+                        let outcome = match (valid_ids,self.db.as_ref()) {
+                            (Some((a,b)),Some(db)) => match matching::count_matches(&db.conn,a,b) {
+                                Ok(count) => match matching::sample_matches(&db.conn,a,b,50) {
+                                    Ok(rows) => (Some(count),rows,"Сопоставление завершено".to_string()),
+                                    Err(error) => (Some(count),Vec::new(),format!("Найдено {count}, но не удалось получить предпросмотр: {error}")),
+                                },
+                                Err(error) => (None,Vec::new(),format!("Ошибка сопоставления: {error}")),
+                            },
+                            _ => (None,Vec::new(),"Проверьте: нужны два разных существующих ID источников и доступная база".into()),
+                        };
+                        self.match_count=outcome.0;
+                        self.match_preview=outcome.1;
+                        self.status=outcome.2;
                     }
                     if let Some(n)=self.match_count{ui.strong(format!("Уникальных совпадений: {n}"));}
                     egui::ScrollArea::vertical().max_height(360.0).show(ui,|ui|{
