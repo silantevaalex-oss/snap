@@ -2,9 +2,7 @@ use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::path::Path;
 
-use crate::model::SourceInfo;
-#[cfg(test)]
-use crate::normalize::normalize_value;
+use crate::{model::SourceInfo, normalize::normalize_value};
 
 pub struct Database {
     pub conn: Connection,
