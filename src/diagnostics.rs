@@ -44,7 +44,6 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
         }
     }
     let text = String::from_utf8_lossy(&sample);
-    let first = text.lines().find(|line| !line.trim().is_empty()).unwrap_or("");
     let lower = file_name.strip_suffix(".gz").unwrap_or(&file_name).to_owned();
     let mut result = FileDiagnostic {
         path: path.display().to_string(),
@@ -57,7 +56,7 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
     };
     if truncated { result.notes.push("Проба ограничена 8 MiB; статистика относится только к образцу".into()); }
     if gzip { result.notes.push("GZIP-сигнатура подтверждена; проверена только начальная часть потока".into()); }
-    if lower.ends_with(".jsonl") || lower.ends_with(".ndjson") || first.starts_with('{') {
+    if lower.ends_with(".jsonl") || lower.ends_with(".ndjson") {
         result.detected_format = "JSONL-кандидат".into();
         for line in text.lines().filter(|l| !l.trim().is_empty()).take(200) {
             result.sample_rows += 1;
@@ -81,16 +80,8 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
         }
         result.confidence = if result.valid_address_samples > 0 && result.invalid_samples == 0 { "Высокая".into() } else if result.sample_rows > 0 { "Средняя".into() } else { "Низкая".into() };
         result.notes.push("JSONL распознан по структуре образца; приватные ключи и metadata не индексируются".into());
-    } else if lower.ends_with(".csv") || lower.ends_with(".tsv") || first.contains(',') || first.contains('\t') {
-        let delimiter = if lower.ends_with(".tsv") {
-            b'\t'
-        } else if lower.ends_with(".csv") {
-            b','
-        } else if first.matches('\t').count() > first.matches(',').count() {
-            b'\t'
-        } else {
-            b','
-        };
+    } else if lower.ends_with(".csv") || lower.ends_with(".tsv") {
+        let delimiter = if lower.ends_with(".tsv") { b'\t' } else { b',' };
         result.delimiter = if delimiter == b'\t' { "TAB".into() } else { "comma".into() };
         result.detected_format = if delimiter == b'\t' { "TSV-кандидат".into() } else { "CSV-кандидат".into() };
         let mut csv = csv::ReaderBuilder::new().delimiter(delimiter).from_reader(text.as_bytes());
