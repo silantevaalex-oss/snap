@@ -282,8 +282,6 @@ fn import_lines<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,fmt:Forma
         no+=1;
         if no % 4096 == 0 { publish_progress(stats,progress,bytes); }
         throttle_parser(no);
-        throttle_parser(no);
-        throttle_parser(no);
         if !valid_line {
             stats.records_read += 1;
             stats.errors += 1;
@@ -326,6 +324,7 @@ fn import_jsonl<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,stats:&mu
         let Some(valid_line)=read_bounded_line(&mut reader,&mut line)? else {break};
         no+=1;
         if no % 4096 == 0 { publish_progress(stats,progress,bytes); }
+        throttle_parser(no);
         if !valid_line {
             stats.records_read += 1;
             stats.errors += 1;
@@ -440,6 +439,7 @@ fn import_delimited<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,delim
         if cancel.load(Ordering::Relaxed) { return Err(anyhow!("import cancelled by user")); }
         let no=idx as u64+1;
         if no % 4096 == 0 { publish_progress(stats,progress,bytes); }
+        throttle_parser(no);
         stats.records_read += 1;
         match row {
             Ok(record)=>{
