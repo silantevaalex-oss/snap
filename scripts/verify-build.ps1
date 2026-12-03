@@ -20,11 +20,15 @@ if ($b -notmatch '(?i)build-live\.ps1') { throw 'build.bat does not use the live
 if ($b -notmatch '(?i)goto\s+build') { throw 'build.bat worker entry point is missing' }
 if ($b -notmatch '(?i)Cargo\.lock') { throw 'Cargo.lock handling is missing' }
 if ($b -notmatch '(?i)cargo\s+fmt') { throw 'Formatting step is missing' }
-if ($b -notmatch '(?i)cargo\s+test\s+--release') { throw 'Release test step is missing' }
-if ($b -notmatch '(?i)cargo\s+build\s+--release') { throw 'Release build step is missing' }
+if ($b -notmatch '(?i)cargo\s+test\s+--release\s+--locked') { throw 'Locked release test step is missing' }
+if ($b -notmatch '(?i)cargo\s+build\s+--release\s+--locked') { throw 'Locked release build step is missing' }
+if ($b -match '(?i)type\s+"%BUILD_LOG%"') { throw 'Build log is replayed after already being streamed live' }
 if ($b -notmatch '(?i)SHA256SUMS\.txt') { throw 'Checksum packaging is missing' }
 if ($o -notmatch '(?i)cargo\s+generate-lockfile') { throw 'Offline preparation does not generate Cargo.lock' }
-if ($o -notmatch '(?i)cargo\s+vendor') { throw 'Offline preparation does not vendor dependencies' }
+if ($o -notmatch '(?i)cargo\s+vendor\s+--locked') { throw 'Offline preparation does not vendor the locked dependency graph' }
+if ($o -notmatch '(?i)cargo\s+test\s+--release\s+--locked\s+--offline') { throw 'Offline preparation does not run release tests offline' }
+if ($o -notmatch '(?i)cargo\s+build\s+--release\s+--locked\s+--offline') { throw 'Offline preparation does not verify a release build offline' }
+if ($o -notmatch '(?i)build-live\.ps1') { throw 'Offline preparation does not use live output/log capture' }
 if ($c -notmatch '(?m)^rust-version\s*=') { throw 'Rust minimum version is not declared' }
 
 # Execute the actual live runner against a tiny child BAT. This verifies the
