@@ -78,6 +78,7 @@ pub fn import_file_with_progress(
     let import_result = thread::scope(|scope| -> Result<()> {
         let (tx, rx) = bounded::<DbMessage>(QUEUE_BATCHES);
         let writer_progress = Arc::clone(&progress);
+        let db_writer = &mut *db;
         let writer = scope.spawn(move || -> Result<(u64, u64)> {
             let mut inserted_total = 0u64;
             let mut duplicate_total = 0u64;
@@ -89,9 +90,9 @@ pub fn import_file_with_progress(
                 if write_error.is_some() { continue; }
                 let result = match message {
                     DbMessage::Batch(rows) => {
-                        match db.available_data_space() {
+                        match db_writer.available_data_space() {
                             Ok(free) if free >= MIN_FREE_SPACE_BYTES => {
-                                db.insert_batch(source_id, &rows).map(|(inserted, duplicates)| {
+                                db_writer.insert_batch(source_id, &rows).map(|(inserted, duplicates)| {
                                     inserted_total += inserted;
                                     duplicate_total += duplicates;
                                     if let Ok(mut current) = writer_progress.lock() {
@@ -108,7 +109,7 @@ pub fn import_file_with_progress(
                             Err(error) => Err(error),
                         }
                     },
-                    DbMessage::Error(record_no, message) => db.add_error(source_id, record_no, &message),
+                    DbMessage::Error(record_no, message) => db_writer.add_error(source_id, record_no, &message),
                 };
                 if let Err(error) = result { write_error = Some(error); }
             }
@@ -248,7 +249,7 @@ fn read_bounded_line<R:BufRead>(reader:&mut R,line:&mut Vec<u8>)->std::io::Resul
     }
 }
 
-fn import_lines<R:Read>(sender:&Sender<DbMessage>,source:i64,reader:R,fmt:Format,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
+fn import_lines<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,fmt:Format,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
     let mut reader=BufReader::with_capacity(1024*1024,reader);
     let mut line=Vec::with_capacity(4096);
     let mut batch=Vec::with_capacity(BATCH_SIZE);
@@ -290,7 +291,7 @@ fn import_lines<R:Read>(sender:&Sender<DbMessage>,source:i64,reader:R,fmt:Format
     publish_progress(stats,progress,bytes);
     Ok(())
 }
-fn import_jsonl<R:Read>(sender:&Sender<DbMessage>,source:i64,reader:R,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
+fn import_jsonl<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
     let mut reader=BufReader::with_capacity(1024*1024,reader);
     let mut line=Vec::new();
     let mut batch=Vec::with_capacity(BATCH_SIZE);
@@ -333,8 +334,75 @@ fn import_jsonl<R:Read>(sender:&Sender<DbMessage>,source:i64,reader:R,stats:&mut
     publish_progress(stats,progress,bytes);
     Ok(())
 }
-fn import_delimited<R:Read>(sender:&Sender<DbMessage>,source:i64,reader:R,delimiter:u8,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
-    let mut rdr=csv::ReaderBuilder::new().delimiter(delimiter).max_record_size(MAX_DELIMITED_RECORD_BYTES).from_reader(reader);
+struct CsvRecordLimitReader<R> {
+    inner: R,
+    delimiter: u8,
+    max_record_bytes: usize,
+    record_bytes: usize,
+    in_quotes: bool,
+    pending_quote: bool,
+    field_start: bool,
+}
+
+impl<R> CsvRecordLimitReader<R> {
+    fn new(inner: R, delimiter: u8, max_record_bytes: usize) -> Self {
+        Self {
+            inner,
+            delimiter,
+            max_record_bytes,
+            record_bytes: 0,
+            in_quotes: false,
+            pending_quote: false,
+            field_start: true,
+        }
+    }
+}
+
+impl<R: Read> Read for CsvRecordLimitReader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(buffer)?;
+        for byte in &buffer[..read] {
+            self.record_bytes += 1;
+            if self.record_bytes > self.max_record_bytes {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("CSV record exceeds {} MiB", self.max_record_bytes / 1024 / 1024),
+                ));
+            }
+            if self.in_quotes {
+                if self.pending_quote {
+                    if *byte == b'"' {
+                        self.pending_quote = false;
+                        continue;
+                    }
+                    self.in_quotes = false;
+                    self.pending_quote = false;
+                } else if *byte == b'"' {
+                    self.pending_quote = true;
+                    continue;
+                } else {
+                    continue;
+                }
+            }
+            if self.field_start && *byte == b'"' {
+                self.in_quotes = true;
+                self.field_start = false;
+            } else if *byte == self.delimiter {
+                self.field_start = true;
+            } else if *byte == b'\n' {
+                self.record_bytes = 0;
+                self.field_start = true;
+            } else {
+                self.field_start = false;
+            }
+        }
+        Ok(read)
+    }
+}
+
+fn import_delimited<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,delimiter:u8,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
+    let bounded_reader = CsvRecordLimitReader::new(reader, delimiter, MAX_DELIMITED_RECORD_BYTES);
+    let mut rdr = csv::ReaderBuilder::new().delimiter(delimiter).from_reader(bounded_reader);
     let headers=rdr.headers()?.clone();
     let indexes:Vec<(usize,String)>=headers.iter().enumerate()
         .filter(|(_,h)|ADDRESS_FIELDS.contains(&h.trim_start_matches('\u{feff}').trim().to_ascii_lowercase().as_str()))
