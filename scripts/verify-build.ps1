@@ -35,7 +35,7 @@ if ($packagerText -notmatch '(?i)portable-staging' -or
     throw 'Portable archive must stage snapshot.exe and PORTABLE_README.md at its root'
 }
 if ([IO.File]::ReadAllText($packager) -notmatch '(?i)WriteAllLines\(\$manifest,\s*\[string\[\]\]\$lines,\s*\[Text\.Encoding\]::ASCII\)') { throw 'Checksum manifest must be written as ASCII, not UTF-16' }
-if ($packagerText -notmatch "(?i)\$ErrorActionPreference\s*=\s*'Stop'") {
+if ($packagerText -notmatch '(?i)\$ErrorActionPreference\s*=\s*''Stop''') {
     throw 'Packaging script must stop on non-terminating PowerShell errors'
 }
 if ($packagerText -notmatch '(?i)Set-StrictMode\s+-Version\s+Latest') {
