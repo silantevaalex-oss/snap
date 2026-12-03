@@ -103,7 +103,18 @@ echo [5/5] Verify the release build offline...
 cargo build --release --locked --offline
 if errorlevel 1 exit /b 1
 
+echo [6/6] Create portable offline dependency bundle...
+if exist "dist\snapshot-offline-deps.zip" del /q "dist\snapshot-offline-deps.zip"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; Compress-Archive -Path 'Cargo.lock','vendor','.cargo\config.toml' -DestinationPath 'dist\snapshot-offline-deps.zip' -CompressionLevel Optimal"
+if errorlevel 1 exit /b 1
+if not exist "dist\snapshot-offline-deps.zip" (
+  echo ERROR: Offline dependency archive was not created.
+  exit /b 1
+)
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$z=[IO.Compression.ZipFile]::OpenRead('dist\snapshot-offline-deps.zip'); try { $n=$z.Entries.FullName; if (-not ($n -contains 'Cargo.lock') -or -not ($n -contains '.cargo/config.toml') -or -not ($n -match '^vendor/')) { throw 'Offline archive is incomplete' } } finally { $z.Dispose() }"
+if errorlevel 1 exit /b 1
+
 echo.
-echo OFFLINE BUNDLE PREPARED, TESTED AND BUILT.
+echo OFFLINE BUNDLE PREPARED, TESTED, BUILT AND PACKAGED.
 echo Keep Cargo.lock, vendor\ and .cargo\config.toml together.
 exit /b 0
