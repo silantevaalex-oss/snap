@@ -215,6 +215,7 @@ impl SnapshotApp{
                     return;
                 }
             };
+            let mut database = database;
             let result = (|| -> anyhow::Result<(ImportStats,String)> {
                 let diagnostic = diagnostics::inspect_file(&path)?;
                 let format_supported = diagnostic.valid_address_samples > 0
@@ -235,7 +236,7 @@ impl SnapshotApp{
                 if !format_supported && !opaque_supported {
                     anyhow::bail!("Импорт заблокирован: в диагностической выборке не найдено подтверждённых адресов или opaque20-записей. Проверьте формат и заголовки.");
                 }
-                let stats = importer::import_file_with_progress(&mut {database},&path,&name,progress,cancel)?;
+                let stats = importer::import_file_with_progress(&mut database,&path,&name,progress,cancel)?;
                 Ok((stats,report))
             })().map_err(|error|error.to_string());
             let _=tx.send(Ok((result,database)));
