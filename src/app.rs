@@ -361,6 +361,9 @@ impl eframe::App for SnapshotApp{
             Some(Ok(Ok((count,rows))))=>{
                 self.match_count=Some(count);
                 self.match_preview=rows;
+                self.result_page=0;
+                self.result_query.clear();
+                self.result_descending=false;
                 self.match_rx=None;
                 self.status=format!("Сопоставление завершено · найдено {count} точных совпадений");
             }
@@ -376,6 +379,25 @@ impl eframe::App for SnapshotApp{
             }
             Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             None=>{}
+        }
+        let result_page_poll = self.result_page_rx.as_ref().map(|rx| rx.try_recv());
+        match result_page_poll {
+            Some(Ok(Ok((count, rows)))) => {
+                self.match_count = Some(count);
+                self.match_preview = rows;
+                self.result_page_rx = None;
+                self.status = format!("Загружена страница {} результатов", self.result_page + 1);
+            }
+            Some(Ok(Err(error))) => {
+                self.result_page_rx = None;
+                self.status = format!("Ошибка загрузки результатов: {error}");
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.result_page_rx = None;
+                self.status = "Поток загрузки результатов завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
+            None => {}
         }
         let export_poll=self.export_rx.as_ref().map(|rx|rx.try_recv());
         match export_poll {
@@ -427,7 +449,7 @@ impl eframe::App for SnapshotApp{
             }
             None => {}
         }
-        let busy = self.import_rx.is_some() || self.match_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some();
+        let busy = self.import_rx.is_some() || self.match_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some();
         let records: i64 = self.sources.iter().map(|s| s.record_count).sum();
         let ready = self.db.is_some();
         egui::Panel::top("top").show(ui, |ui| {
