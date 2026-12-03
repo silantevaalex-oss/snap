@@ -209,9 +209,9 @@ impl eframe::App for SnapshotApp{
                     if ui.button("Диагностика файла перед импортом").clicked() {
                         self.diagnostic_report = match diagnostics::inspect_file(&PathBuf::from(self.file_path.trim())) {
                             Ok(d) => format!(
-                                "Формат: {}\nРазмер: {} байт\nGZIP: {}\nРазделитель: {}\nЗаголовки: {}\nСтрок образца: {}\nВалидных адресов: {}\nOpaque20: {}\nОшибок образца: {}\n{}",
-                                d.detected_format, d.physical_bytes, d.gzip, d.delimiter,
-                                d.headers.join(", "), d.sample_rows, d.valid_address_samples,
+                                "Формат: {}\nУверенность по выборке: {}\nРазмер: {} байт\nGZIP: {}\nПроба обрезана: {}\nРазделитель: {}\nЗаголовки: {}\nСтрок образца: {}\nВалидных адресов: {}\nOpaque20: {}\nОшибок образца: {}\n{}",
+                                d.detected_format, d.confidence, d.physical_bytes, d.gzip, d.sample_truncated,
+                                d.delimiter, d.headers.join(", "), d.sample_rows, d.valid_address_samples,
                                 d.opaque20_samples, d.invalid_samples, d.notes.join("; ")
                             ),
                             Err(e) => format!("Ошибка диагностики: {e}")
