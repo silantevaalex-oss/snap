@@ -81,7 +81,15 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
         result.confidence = if result.valid_address_samples > 0 && result.invalid_samples == 0 { "Высокая".into() } else if result.sample_rows > 0 { "Средняя".into() } else { "Низкая".into() };
         result.notes.push("JSONL распознан по структуре образца; приватные ключи и metadata не индексируются".into());
     } else if lower.ends_with(".csv") || lower.ends_with(".tsv") || first.contains(',') || first.contains('\t') {
-        let delimiter = if first.matches('\t').count() > first.matches(',').count() { b'\t' } else { b',' };
+        let delimiter = if lower.ends_with(".tsv") {
+            b'\t'
+        } else if lower.ends_with(".csv") {
+            b','
+        } else if first.matches('\t').count() > first.matches(',').count() {
+            b'\t'
+        } else {
+            b','
+        };
         result.delimiter = if delimiter == b'\t' { "TAB".into() } else { "comma".into() };
         result.detected_format = if delimiter == b'\t' { "TSV-кандидат".into() } else { "CSV-кандидат".into() };
         let mut csv = csv::ReaderBuilder::new().delimiter(delimiter).flexible(true).from_reader(text.as_bytes());
