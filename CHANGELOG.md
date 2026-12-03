@@ -73,3 +73,8 @@
 - Preserved previous release outputs when the build-script preflight fails.
 - Made post-import SQLite optimization best-effort so maintenance failure cannot misreport committed import data as rolled back.
 - Enforced consistent CSV/TSV record widths and added malformed-row regression coverage.
+
+- Aligned diagnostic format selection strictly with importer extensions and added a pre-import UTF-8 validity report.
+- Canonicalized input paths before format checks to avoid symlink/extension mismatches.
+- Added output-path safety: never overwrite existing files or registered source datasets; partial exports are deleted on failure.
+- Reset stale source/match/journal/monitoring state when switching the active database.
