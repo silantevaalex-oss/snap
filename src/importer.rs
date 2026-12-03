@@ -116,7 +116,7 @@ fn import_jsonl<R:Read>(db:&mut Database,source:i64,reader:R,stats:&mut ImportSt
     let mut line=Vec::new();
     let mut batch=Vec::with_capacity(BATCH_SIZE);
     let mut no=0u64;
-    let fields=["address","value","legacy","legacy_uncompressed","nested_segwit","native_segwit","wif"];
+    // Only address-bearing fields are indexed. `value` is dataset metadata;\n        // WIF/private-key fields are secrets/key material, not addresses.\n        let fields=["address","legacy","legacy_uncompressed","nested_segwit","native_segwit"];
     loop {
         line.clear();
         if reader.read_until(b'\n',&mut line)?==0 {break}
@@ -146,7 +146,7 @@ fn import_jsonl<R:Read>(db:&mut Database,source:i64,reader:R,stats:&mut ImportSt
 fn import_delimited<R:Read>(db:&mut Database,source:i64,reader:R,delimiter:u8,stats:&mut ImportStats)->Result<()> {
     let mut rdr=csv::ReaderBuilder::new().delimiter(delimiter).flexible(true).from_reader(reader);
     let headers=rdr.headers()?.clone();
-    let searchable=["address","value","legacy","legacy_uncompressed","nested_segwit","native_segwit","wif"];
+    // Never index numeric/value metadata or WIF/private-key material as addresses.\n    let searchable=["address","legacy","legacy_uncompressed","nested_segwit","native_segwit"];
     let indexes:Vec<(usize,String)>=headers.iter().enumerate()
         .filter(|(_,h)|searchable.contains(&h.trim().to_ascii_lowercase().as_str()))
         .map(|(i,h)|(i,h.to_string())).collect();
