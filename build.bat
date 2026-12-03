@@ -28,11 +28,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\build-live.ps1" -Ba
 set "BUILD_EXIT=%ERRORLEVEL%"
 
 echo.
-echo ==========================================
-echo Snapshot 2.0 - BUILD LOG
-echo ==========================================
-if exist "%BUILD_LOG%" type "%BUILD_LOG%"
-echo.
 if "%BUILD_EXIT%"=="0" (
   echo BUILD COMPLETE
   echo EXE: %CD%\dist\snapshot.exe
