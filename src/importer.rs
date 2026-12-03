@@ -82,9 +82,14 @@ pub fn import_file_with_progress(
     }
     stats.bytes_read = byte_counter.load(Ordering::Relaxed);
     publish_progress(&stats, &progress, &byte_counter);
-    db.optimize()?;
+    // Index maintenance is best-effort after the data transaction has
+    // completed. It must not turn a committed import into a reported failure.
+    let optimize_warning = db.optimize().err().map(|error| error.to_string());
     stats.finished = true;
-    stats.message = "Import complete".into();
+    stats.message = match optimize_warning {
+        Some(warning) => format!("Import complete; SQLite optimize warning: {warning}"),
+        None => "Import complete".into(),
+    };
     publish_progress(&stats, &progress, &byte_counter);
     Ok(stats)
 }
