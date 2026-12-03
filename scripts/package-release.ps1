@@ -41,6 +41,22 @@ try {
         Copy-Item -LiteralPath $exe -Destination $stage -Force
         Copy-Item -LiteralPath $readme -Destination $stage -Force
         Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $portableZip -Force
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [IO.Compression.ZipFile]::OpenRead($portableZip)
+        try {
+            $entries = @($archive.Entries | ForEach-Object { $_.FullName })
+            foreach ($requiredEntry in @('snapshot.exe', 'PORTABLE_README.md')) {
+                if ($entries -notcontains $requiredEntry) {
+                    throw "Portable archive is missing root entry: $requiredEntry"
+                }
+            }
+            if ($entries | Where-Object { $_ -match '/' }) {
+                throw 'Portable archive contains nested paths; files must be at the archive root'
+            }
+        }
+        finally {
+            $archive.Dispose()
+        }
     }
     finally {
         if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
