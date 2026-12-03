@@ -42,6 +42,7 @@ impl SnapshotApp{
         let configured=settings_path.as_ref().and_then(|p|std::fs::read_to_string(p).ok()).map(|s|s.trim().to_string()).filter(|s|!s.is_empty());
         let data_dir=std::env::var("SNAPSHOT_DATA_DIR").ok().or(configured).unwrap_or_else(||"D:\\SnapshotData".into());
         let db_path=PathBuf::from(&data_dir).join("snapshot.sqlite");
+        let export_path=PathBuf::from(&data_dir).join("matches.csv").display().to_string();
         let (startup_tx,startup_rx)=bounded(1);
         thread::spawn(move||{
             let result=Database::open(&db_path)
@@ -55,7 +56,7 @@ impl SnapshotApp{
             left_id:String::new(),right_id:String::new(),match_count:None,
             status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
-            export_path:PathBuf::from("D:\\SnapshotData\\matches.csv").display().to_string(),
+            export_path,
             diagnostic_report:String::new(),match_preview:vec![],journal_entries:vec![],
             import_cancel:Arc::new(AtomicBool::new(false)),import_started:None
         }
