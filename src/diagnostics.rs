@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use flate2::read::MultiGzDecoder;
 use std::{fs::File, io::{BufRead, BufReader, Read}, path::Path};
 
-const SAMPLE_LIMIT: usize = 2 * 1024 * 1024;
+const SAMPLE_LIMIT: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default)]
 pub struct FileDiagnostic {
