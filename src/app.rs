@@ -118,6 +118,9 @@ impl SnapshotApp{
             if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
                 std::fs::create_dir_all(parent)?;
             }
+            if db.is_source_path(&path)? {
+                anyhow::bail!("Нельзя экспортировать поверх исходного файла, зарегистрированного в базе");
+            }
             let exported = match format {
                 "jsonl" => matching::export_matches_jsonl(&db.conn,left,right,&path),
                 "txt" => matching::export_matches_txt(&db.conn,left,right,&path),
@@ -141,6 +144,13 @@ impl SnapshotApp{
             self.status="Выберите существующий файл".into();
             return;
         }
+        let path = match std::fs::canonicalize(&path) {
+            Ok(path) => path,
+            Err(error) => {
+                self.status=format!("Не удалось определить полный путь входного файла: {error}");
+                return;
+            }
+        };
 
         // A manual diagnostic click is useful for inspection, but it must not
         // be possible to bypass format validation by pressing Import directly.
