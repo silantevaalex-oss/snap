@@ -30,7 +30,7 @@ if ($b -match '(?i)type\s+"%BUILD_LOG%"') { throw 'Build log is replayed after a
 if ($b -notmatch '(?i)package-release\.ps1') { throw 'Build must use the dedicated PowerShell packaging script' }
 $packagerText = [IO.File]::ReadAllText($packager)
 if ($packagerText -notmatch '(?i)portable-staging' -or
-    $packagerText -notmatch '(?i)Copy-Item\s+-LiteralPath\s+\$exe\s+-Destination\s+\$stage' -or
+    $packagerText -notmatch "(?i)Copy-Item\\s+-LiteralPath\\s+\\$exe\\s+-Destination\\s+\\(Join-Path\\s+\\$stage\\s+'snapshot\\.exe'\\)" -or
     $packagerText -notmatch '(?i)Compress-Archive\s+-Path\s+\(Join-Path\s+\$stage\s+''\*''\)\s+-DestinationPath\s+\$portableZip') {
     throw 'Portable archive must stage snapshot.exe and PORTABLE_README.md at its root'
 }
