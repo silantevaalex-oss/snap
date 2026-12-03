@@ -90,6 +90,13 @@ impl Database {
                  PRAGMA user_version=3;"
             )?;
         }
+        if schema_version < 4 {
+            conn.execute_batch(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_import_errors_source_record_message
+                   ON import_errors(source_id,record_no,message);
+                 PRAGMA user_version=4;"
+            )?;
+        }
         // The unique (source_id, value) index already serves source-scoped
         // lookups; the older non-unique duplicate index only wastes disk.
         conn.execute_batch("DROP INDEX IF EXISTS idx_records_source_value;")?;
@@ -120,21 +127,29 @@ impl Database {
         fingerprint: Option<&str>,
     ) -> Result<i64> {
         let candidate_key = normalized_path_key(Path::new(path));
-        let mut statement = self.conn.prepare("SELECT path FROM sources")?;
-        let existing_paths = statement.query_map([], |row| row.get::<_, String>(0))?;
-        for existing in existing_paths {
-            if normalized_path_key(Path::new(&existing?)) == candidate_key {
-                anyhow::bail!("этот файл уже зарегистрирован как источник; удалите старый источник перед повторным импортом");
-            }
-        }
-        if let Some(hash) = fingerprint {
-            let exists: bool = self.conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sources WHERE content_sha256=?1)",
-                [hash],
-                |row| row.get(0),
+        {
+            let mut statement = self.conn.prepare(
+                "SELECT id,path,content_sha256,status FROM sources"
             )?;
-            if exists {
-                anyhow::bail!("файл с идентичным содержимым уже зарегистрирован; повторный импорт заблокирован по SHA-256");
+            let rows = statement.query_map([], |row| Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+            )))?;
+            for row in rows {
+                let (id, existing_path, existing_hash, status) = row?;
+                let same_path = normalized_path_key(Path::new(&existing_path)) == candidate_key;
+                let same_content = fingerprint.is_some() && existing_hash.as_deref() == fingerprint;
+                if same_path || same_content {
+                    if same_content && status != "completed" {
+                        // Replaying the source from byte zero is safe for plain
+                        // and GZIP inputs: committed rows are ignored by the
+                        // unique source/value index, and error rows are unique.
+                        return Ok(id);
+                    }
+                    anyhow::bail!("этот файл или его содержимое уже зарегистрировано как завершённый источник");
+                }
             }
         }
         self.conn.execute(
@@ -185,7 +200,7 @@ impl Database {
     pub fn add_error(&mut self, source_id: i64, record_no: u64, message: &str) -> Result<()> {
         let record_no = i64::try_from(record_no).context("error record number exceeds SQLite INTEGER range")?;
         self.conn.execute(
-            "INSERT INTO import_errors(source_id,record_no,message) VALUES(?1,?2,?3)",
+            "INSERT OR IGNORE INTO import_errors(source_id,record_no,message) VALUES(?1,?2,?3)",
             params![source_id,record_no,&message.chars().take(500).collect::<String>()]
         )?;
         Ok(())
