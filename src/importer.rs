@@ -15,9 +15,11 @@ static MIN_FREE_SPACE_BYTES: AtomicU64 = AtomicU64::new(256 * 1024 * 1024);
 static CPU_LIMIT_PERCENT: AtomicUsize = AtomicUsize::new(100);
 
 /// Apply bounded laptop resource limits before starting an import.
-pub fn set_resource_limits(batch_rows: usize, queue_batches: usize, reserve_mib: u64, cpu_percent: usize) {
-    BATCH_SIZE.store(batch_rows.clamp(1_000, 20_000), Ordering::Relaxed);
-    QUEUE_BATCHES.store(queue_batches.clamp(1, 4), Ordering::Relaxed);
+pub fn set_resource_limits(batch_rows: usize, queue_batches: usize, memory_limit_mib: usize, reserve_mib: u64, cpu_percent: usize) {
+    let queue = queue_batches.clamp(1, 4);
+    let budget_rows = memory_limit_mib.clamp(32, 256) * 1024 * 1024 / ((queue + 1) * 512);
+    BATCH_SIZE.store(batch_rows.clamp(1_000, 20_000).min(budget_rows.max(1_000)), Ordering::Relaxed);
+    QUEUE_BATCHES.store(queue, Ordering::Relaxed);
     MIN_FREE_SPACE_BYTES.store(reserve_mib.clamp(256, 8192) * 1024 * 1024, Ordering::Relaxed);
     CPU_LIMIT_PERCENT.store(cpu_percent.clamp(25, 100), Ordering::Relaxed);
 }
