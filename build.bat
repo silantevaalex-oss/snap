@@ -1,12 +1,12 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 cd /d "%~dp0"
-
-rem Internal worker mode: execute the build steps without starting the live-output wrapper.
-if /i "%~1"=="--build" goto build
 if not defined CARGO_HOME set "CARGO_HOME=%CD%\.cargo-home"
-if not exist "dist" mkdir "dist"
 
+rem Internal worker mode is entered only after the environment is initialized.
+if /i "%~1"=="--build" goto build
+
+if not exist "dist" mkdir "dist"
 set "BUILD_LOG=%CD%\dist\build-log.txt"
 if exist "dist\snapshot.exe" del /q "dist\snapshot.exe"
 if exist "dist\snapshot-portable.zip" del /q "dist\snapshot-portable.zip"
@@ -15,14 +15,23 @@ if exist "dist\snapshot-offline-dependencies.zip" del /q "dist\snapshot-offline-
 if exist "dist\TEST_REPORT.txt" del /q "dist\TEST_REPORT.txt"
 if exist "dist\SHA256SUMS.txt" del /q "dist\SHA256SUMS.txt"
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command "& { & '%~f0' --build 2>&1 | Tee-Object -FilePath '%BUILD_LOG%'; exit $LASTEXITCODE }"
+echo [PRECHECK] Auditing build scripts and testing live log capture...
+powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\verify-build.ps1" -Root "%CD%"
+if errorlevel 1 (
+  echo BUILD SCRIPT AUDIT FAILED. No compilation was started.
+  pause
+  exit /b 1
+)
+
+echo [BUILD] Live output is displayed below and saved to dist\build-log.txt
+powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\build-live.ps1" -BatchPath "%~f0" -LogPath "%BUILD_LOG%"
 set "BUILD_EXIT=%ERRORLEVEL%"
 
 echo.
 echo ==========================================
 echo Snapshot 2.0 - BUILD LOG
 echo ==========================================
-type "%BUILD_LOG%"
+if exist "%BUILD_LOG%" type "%BUILD_LOG%"
 echo.
 if "%BUILD_EXIT%"=="0" (
   echo BUILD COMPLETE
@@ -43,6 +52,7 @@ exit /b %BUILD_EXIT%
 echo ==========================================
 echo Snapshot 2.0 - Windows x64 release build
 echo ==========================================
+echo [ENV] CARGO_HOME=%CARGO_HOME%
 
 where cargo >nul 2>nul
 if errorlevel 1 (echo ERROR: Install Rust stable MSVC toolchain first.& exit /b 1)
@@ -54,19 +64,18 @@ cargo --version
 rustc -vV | findstr /C:"host: x86_64-pc-windows-msvc" >nul
 if errorlevel 1 (
   echo ERROR: This build script requires the x86_64-pc-windows-msvc Rust toolchain.
-  echo Active host:
   rustc -vV
   exit /b 1
 )
 
 if not defined VSCMD_VER (
-  rem Include Visual Studio Preview/Insiders instances (VS 18.x).
   set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
   if exist "!VSWHERE!" (
     for /f "usebackq tokens=*" %%i in (`"!VSWHERE!" -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"
     if defined VSINSTALL if exist "!VSINSTALL!\Common7\Tools\VsDevCmd.bat" (
       echo Initializing MSVC environment from: !VSINSTALL!
       call "!VSINSTALL!\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+      if errorlevel 1 (echo ERROR: VsDevCmd initialization failed.& exit /b 1)
     )
   )
 )
@@ -74,7 +83,7 @@ where link.exe >nul 2>nul
 if errorlevel 1 (
   echo ERROR: MSVC linker not found in PATH after Visual Studio environment setup.
   echo Detected Visual Studio path: !VSINSTALL!
-  echo Check that the x64/x86 MSVC v143 build tools component is installed.
+  echo Check that the x64/x86 MSVC build tools and Windows SDK are installed.
   exit /b 1
 )
 
@@ -84,11 +93,11 @@ if not exist "Cargo.lock" (
   if errorlevel 1 exit /b 1
 )
 
-set CARGO_MODE=
-if exist "vendor\." if exist ".cargo\config.toml" set CARGO_MODE=--offline
+set "CARGO_MODE="
+if exist "vendor\." if exist ".cargo\config.toml" set "CARGO_MODE=--offline"
 
-echo [1/4] Format source...
-cargo fmt --all
+echo [1/4] Format check...
+cargo fmt --all -- --check
 if errorlevel 1 exit /b 1
 
 echo [2/4] Release tests...
@@ -116,7 +125,7 @@ copy /Y "PORTABLE_README.md" "dist\PORTABLE_README.md" >nul
 if errorlevel 1 exit /b 1
 
 echo [4/4] Create release archives...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$items=@('Cargo.toml','Cargo.lock','rust-toolchain.toml','src','tests','README.md','CHANGELOG.md','LICENSE','SNAPSHOT_2.0_SPEC.md','AUDIT_STATUS.md','build.bat','prepare_offline.bat','PORTABLE_README.md'); Compress-Archive -Path $items -DestinationPath 'dist\snapshot-source.zip' -Force"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$items=@('Cargo.toml','Cargo.lock','rust-toolchain.toml','src','tests','scripts','README.md','CHANGELOG.md','LICENSE','SNAPSHOT_2.0_SPEC.md','AUDIT_STATUS.md','build.bat','prepare_offline.bat','PORTABLE_README.md'); Compress-Archive -Path $items -DestinationPath 'dist\snapshot-source.zip' -Force"
 if errorlevel 1 exit /b 1
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Compress-Archive -Path 'dist\snapshot.exe','dist\PORTABLE_README.md' -DestinationPath 'dist\snapshot-portable.zip' -Force"
 if errorlevel 1 exit /b 1
