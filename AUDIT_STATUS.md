@@ -73,6 +73,36 @@ This document distinguishes code that exists from code that has actually been ve
 
 **Not release-ready.** The Windows build errors reported by the user have been addressed in source, but the next Windows build is required to reveal any additional compiler or test failures. Do not treat this branch as production-ready until the remaining items above are implemented and the Windows build/test/launch checks pass.
 
+## Full repository static audit (2026-12-04)
+
+The complete tracked tree on `snapshot-2.0-hardening` was enumerated (26 files): Cargo manifest/toolchain, all Rust modules, both test files, Windows batch/PowerShell scripts, README/spec/changelog/license and ignore attributes. The following source-level corrections were committed during this pass:
+
+- Mandatory pre-import inspection now rejects unsupported formats, invalid/missing GZIP signatures and samples without validated address/opaque20 values.
+- CSV/TSV delimiter diagnostics now follow the same extension rule as the importer; UTF-8 BOM is handled in CSV headers and the first JSONL record.
+- Diagnostic sampling is bounded to 8 MiB (matching the 8 MiB line cap) and drops a partial trailing line when the sample is truncated.
+- Malformed delimited sample rows count as invalid; invalid UTF-8 text records are rejected and logged.
+- Import record counters now count malformed/oversized non-empty records consistently across TXT/HEX/JSONL/CSV/TSV.
+- SQLite deduplication migration is transactional; redundant source/value index creation was removed; integer conversions to SQLite's signed INTEGER range are checked.
+- Exact-match queries no longer request redundant DISTINCT work because the per-source unique index guarantees one value per source.
+- UI validates distinct existing source IDs and export paths; missing export directories are created.
+- Live build output is no longer printed twice. Offline preparation uses the same live terminal/log runner and now checks locked dependency metadata, runs release tests offline and builds offline.
+- The PowerShell preflight now executes the actual live runner against a temporary BAT that emits both stdout and stderr and exits with code 7; it checks the log and returned exit code.
+
+### Remaining blocking findings
+
+- `Cargo.lock` is still absent from the tracked branch. The scripts generate it locally; this is not yet a reproducible committed dependency graph.
+- The PowerShell regression test has not been executed in this environment. The Rust formatter, compiler and test runner are also unavailable here; no source-level patch is claimed as compiled.
+- Windows x64 `cargo fmt`, release tests, release build, EXE launch, archive contents and checksums remain unverified.
+- CSV/TSV records and fields still lack a strict application-level maximum size. The 8 MiB cap currently applies to line-based TXT/HEX/JSONL only.
+- SQLite uses `temp_store=MEMORY`; large temporary query structures may increase RAM usage. The exact-match queries were simplified to avoid unnecessary DISTINCT structures, but resource behavior still needs measurement.
+- Matching and exports still run synchronously from the UI thread and can freeze the window on large datasets.
+- Durable resume is not implemented. The checkpoint table stores logical record numbers with byte offset zero; there is no recovery/replay path. Cancellation/fatal errors roll back the source.
+- There is no source fingerprint/idempotency key, continuous disk-space guard, configurable CPU/RAM cap, full operation lifecycle journal, or benchmark suite.
+- Diagnostics are sample-based, not a complete schema/encoding certification. Character-set profiling and full-file validation are incomplete.
+- The offline preparation script now tests and builds after vendoring, but it has not been run on Windows and the offline bundle is not committed.
+
+**Release decision remains: NOT RELEASE-READY.** The static audit found and corrected several real defects, but it cannot replace the Windows compile/test/launch cycle. Do not merge this branch or mark it released until all blocking findings are closed and verified.
+
 ## Build-script regression audit (2026-12-04)
 
 - Replaced the previous whole-process output redirection with a dedicated PowerShell runner using `Tee-Object`; output is intended to appear live in the console and be written to `dist\\build-log.txt`.
