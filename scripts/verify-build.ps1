@@ -35,7 +35,12 @@ if ($packagerText -notmatch '(?i)portable-staging' -or
     throw 'Portable archive must stage snapshot.exe and PORTABLE_README.md at its root'
 }
 if ([IO.File]::ReadAllText($packager) -notmatch '(?i)WriteAllLines\(\$manifest,\s*\[string\[\]\]\$lines,\s*\[Text\.Encoding\]::ASCII\)') { throw 'Checksum manifest must be written as ASCII, not UTF-16' }
-if ($b -notmatch "(?i)ErrorActionPreference='Stop'") { throw 'Packaging PowerShell commands must fail on non-terminating errors' }
+if ($packagerText -notmatch "(?i)\$ErrorActionPreference\s*=\s*'Stop'") {
+    throw 'Packaging script must stop on non-terminating PowerShell errors'
+}
+if ($packagerText -notmatch '(?i)Set-StrictMode\s+-Version\s+Latest') {
+    throw 'Packaging script must enable strict PowerShell mode'
+}
 if ($b -notmatch '(?i)Cargo\.lock') { throw 'Source archive must include Cargo.lock' }
 if ($o -notmatch '(?i)cargo\s+generate-lockfile') { throw 'Offline preparation does not generate Cargo.lock' }
 if ($o -notmatch '(?i)cargo\s+vendor\s+--locked') { throw 'Offline preparation does not vendor the locked dependency graph' }
