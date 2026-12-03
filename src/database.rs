@@ -207,9 +207,11 @@ mod tests {
         std::fs::write(&input_path, "fixture").unwrap();
         let canonical = std::fs::canonicalize(&input_path).unwrap();
         let path = canonical.to_string_lossy().to_string();
+        let alias = input_path.parent().unwrap().join(".").join("addresses.txt");
+        let alias = alias.to_string_lossy().to_string();
         let mut db = Database::open(&db_path).unwrap();
         db.create_source("first", &path).unwrap();
-        let error = db.create_source("second", &path).unwrap_err();
+        let error = db.create_source("second", &alias).unwrap_err();
         assert!(error.to_string().contains("уже зарегистрирован"));
         assert_eq!(db.sources().unwrap().len(), 1);
     }
