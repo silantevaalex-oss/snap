@@ -9,10 +9,12 @@ This file is the single current status record. A GitHub commit or static source 
 ## Implemented in the current source
 
 - Native Rust desktop application using eframe/egui 0.38.
+- Release packaging now stages the candidate EXE, source ZIP, portable ZIP and checksum manifest; the previous known-good EXE/archives are preserved until the new package has been assembled and checked.
+- Source ZIP creation uses .NET ZipFile after staging the complete tree, including hidden .gitignore/.gitattributes files, and verifies required entries.
 - Reworked desktop workflow: workspace sidebar, overview metrics, source table, guided import, source selectors, match results, monitoring, error journal and storage settings.
 - Dark theme, desktop-first window size, compact navigation and explicit operation status.
 - Startup database open and source discovery run asynchronously.
-- Import format inspection is a separate asynchronous step. The user sees the sample report and must confirm import after a supported format is detected.
+- Import format inspection is a separate asynchronous step. The user sees the sample report and must confirm import after a supported format is detected; approval is bound to the exact canonical file path inspected.
 - Import worker receives the already-open SQLite connection and returns it to the UI; it does not reopen the database after starting.
 - Exact-match count and preview run in a worker.
 - CSV, JSONL and TXT export run in a worker and use create-new output semantics; existing files and registered input paths are protected.
