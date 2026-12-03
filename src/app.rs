@@ -172,9 +172,9 @@ impl SnapshotApp{
         let opaque_supported = diagnostic.opaque20_samples > 0
             && diagnostic.detected_format.starts_with("HEX");
         self.diagnostic_report = format!(
-            "Формат: {}\nУверенность по выборке: {}\nРазмер: {} байт\nGZIP: {}\nПроба обрезана: {}\nРазделитель: {}\nЗаголовки: {}\nСтрок образца: {}\nВалидных адресов: {}\nOpaque20: {}\nОшибок образца: {}\n{}",
+            "Формат: {}\nУверенность по выборке: {}\nРазмер: {} байт\nGZIP: {}\nПроба обрезана: {}\nUTF-8 корректен: {}\nРазделитель: {}\nЗаголовки: {}\nСтрок образца: {}\nВалидных адресов: {}\nOpaque20: {}\nОшибок образца: {}\n{}",
             diagnostic.detected_format, diagnostic.confidence, diagnostic.physical_bytes,
-            diagnostic.gzip, diagnostic.sample_truncated, diagnostic.delimiter,
+            diagnostic.gzip, diagnostic.sample_truncated, diagnostic.utf8_valid, diagnostic.delimiter,
             diagnostic.headers.join(", "), diagnostic.sample_rows,
             diagnostic.valid_address_samples, diagnostic.opaque20_samples,
             diagnostic.invalid_samples, diagnostic.notes.join("; ")
