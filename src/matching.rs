@@ -49,6 +49,7 @@ pub fn page_matches(
     left: i64,
     right: i64,
     query: &str,
+    field_filter: &str,
     descending: bool,
     limit: usize,
     offset: usize,
@@ -58,25 +59,35 @@ pub fn page_matches(
         "SELECT COUNT(*) FROM records a
          INNER JOIN records b ON b.value=a.value
          WHERE a.source_id=?1 AND b.source_id=?2
-           AND (?3='' OR instr(a.value,?3)>0)",
-        params![left,right,query],
+           AND (?3='' OR instr(a.value,?3)>0)
+           AND (?4='' OR a.field_name=?4 OR b.field_name=?4)",
+        params![left,right,query,field_filter],
         |row| row.get(0),
     )?;
     let order = if descending { "DESC" } else { "ASC" };
     let sql = format!(
-        "SELECT a.value FROM records a
+        "SELECT a.value,a.field_name,a.record_no,a.raw_value,
+                b.field_name,b.record_no,b.raw_value
+         FROM records a
          INNER JOIN records b ON b.value=a.value
          WHERE a.source_id=?1 AND b.source_id=?2
            AND (?3='' OR instr(a.value,?3)>0)
-         ORDER BY a.value {order} LIMIT ?4 OFFSET ?5"
+           AND (?4='' OR a.field_name=?4 OR b.field_name=?4)
+         ORDER BY a.value {order} LIMIT ?5 OFFSET ?6"
     );
     let mut statement = conn.prepare(&sql)?;
     let rows = statement.query_map(
-        params![left,right,query,limit as i64,offset as i64],
+        params![left,right,query,field_filter,limit as i64,offset as i64],
         |row| Ok(MatchRow {
             value: row.get(0)?,
             left_source: left,
             right_source: right,
+            left_field: row.get(1)?,
+            left_record_no: row.get::<_,i64>(2)? as u64,
+            left_raw: row.get(3)?,
+            right_field: row.get(4)?,
+            right_record_no: row.get::<_,i64>(5)? as u64,
+            right_raw: row.get(6)?,
         }),
     )?;
     Ok((total as u64, rows.collect::<rusqlite::Result<Vec<_>>>()?))
@@ -105,12 +116,17 @@ pub fn export_matches(conn:&Connection,left:i64,right:i64,path:&Path)->Result<u6
 
 pub fn sample_matches(conn:&Connection,left:i64,right:i64,limit:usize)->Result<Vec<MatchRow>>{
     let mut stmt=conn.prepare(
-        "SELECT a.value FROM records a JOIN records b ON b.value=a.value
+        "SELECT a.value,a.field_name,a.record_no,a.raw_value,b.field_name,b.record_no,b.raw_value
+         FROM records a JOIN records b ON b.value=a.value
          WHERE a.source_id=?1 AND b.source_id=?2 ORDER BY a.value LIMIT ?3"
     )?;
-    let values=stmt.query_map(params![left,right,limit as i64],|r|r.get::<_,String>(0))?;
+    let values=stmt.query_map(params![left,right,limit as i64],|r|Ok(MatchRow{
+        value:r.get(0)?,left_source:left,right_source:right,
+        left_field:r.get(1)?,left_record_no:r.get::<_,i64>(2)? as u64,left_raw:r.get(3)?,
+        right_field:r.get(4)?,right_record_no:r.get::<_,i64>(5)? as u64,right_raw:r.get(6)?,
+    }))?;
     let mut out=Vec::new();
-    for value in values { out.push(MatchRow{value:value?,left_source:left,right_source:right}); }
+    for value in values { out.push(value?); }
     Ok(out)
 }
 
@@ -172,12 +188,12 @@ mod result_page_tests {
         db.add_one_for_test(right, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT", 1).unwrap();
         db.add_one_for_test(right, "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy", 2).unwrap();
 
-        let (count, rows) = page_matches(&db.conn, left, right, "Boat", false, 1, 0).unwrap();
+        let (count, rows) = page_matches(&db.conn, left, right, "Boat", "", false, 1, 0).unwrap();
         assert_eq!(count, 1);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].value, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT");
 
-        let (count, rows) = page_matches(&db.conn, left, right, "", true, 1, 1).unwrap();
+        let (count, rows) = page_matches(&db.conn, left, right, "", "", true, 1, 1).unwrap();
         assert_eq!(count, 2);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].value, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT");
