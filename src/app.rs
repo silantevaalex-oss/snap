@@ -28,6 +28,7 @@ pub struct SnapshotApp{
     status:String,
     startup_rx:Option<Receiver<Result<(Database,Vec<DiscoveredFile>),String>>>,
     import_rx:Option<Receiver<Result<(ImportStats,String),String>>>,
+    match_rx:Option<Receiver<Result<(u64,Vec<MatchRow>),String>>>,
     import_stats:Arc<Mutex<ImportStats>>,
     export_path:String,
     diagnostic_report:String,
@@ -54,7 +55,7 @@ impl SnapshotApp{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
             db:None,sources:vec![],discovered_files:vec![],startup_rx:Some(startup_rx),
             left_id:String::new(),right_id:String::new(),match_count:None,
-            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,
+            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,match_rx:None,
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
             diagnostic_report:String::new(),match_preview:vec![],journal_entries:vec![],
@@ -245,6 +246,27 @@ impl eframe::App for SnapshotApp{
             Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             None=>{}
         }
+        let match_poll=self.match_rx.as_ref().map(|rx|rx.try_recv());
+        match match_poll {
+            Some(Ok(Ok((count,rows))))=>{
+                self.match_count=Some(count);
+                self.match_preview=rows;
+                self.match_rx=None;
+                self.status=format!("Сопоставление завершено · найдено {count} точных совпадений");
+            }
+            Some(Ok(Err(error)))=>{
+                self.match_rx=None;
+                self.match_count=None;
+                self.match_preview.clear();
+                self.status=format!("Ошибка сопоставления: {error}");
+            }
+            Some(Err(TryRecvError::Disconnected))=>{
+                self.match_rx=None;
+                self.status="Поток сопоставления завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None=>{}
+        }
         let import_poll = self.import_rx.as_ref().map(|rx| rx.try_recv());
         match import_poll {
             Some(Ok(result)) => {
@@ -353,30 +375,30 @@ impl eframe::App for SnapshotApp{
                     ui.heading("Точное сопоставление");
                     ui.label("Введите ID двух источников из списка ниже.");
                     ui.horizontal(|ui|{ui.label("Источник A");ui.text_edit_singleline(&mut self.left_id);ui.label("Источник B");ui.text_edit_singleline(&mut self.right_id);});
-                    if ui.button("Найти точные совпадения").clicked(){
+                    if ui.button("Найти точные совпадения").clicked() && self.match_rx.is_none(){
                         let parsed=self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
-                        let valid_ids = match (parsed,self.db.as_ref()) {
-                            (Some((a,b)),Some(db)) if a != b => {
-                                match (db.source_exists(a),db.source_exists(b)) {
-                                    (Ok(true),Ok(true)) => Some((a,b)),
-                                    _ => None,
-                                }
-                            }
-                            _ => None,
-                        };
-                        let outcome = match (valid_ids,self.db.as_ref()) {
-                            (Some((a,b)),Some(db)) => match matching::count_matches(&db.conn,a,b) {
-                                Ok(count) => match matching::sample_matches(&db.conn,a,b,50) {
-                                    Ok(rows) => (Some(count),rows,"Сопоставление завершено".to_string()),
-                                    Err(error) => (Some(count),Vec::new(),format!("Найдено {count}, но не удалось получить предпросмотр: {error}")),
-                                },
-                                Err(error) => (None,Vec::new(),format!("Ошибка сопоставления: {error}")),
-                            },
-                            _ => (None,Vec::new(),"Проверьте: нужны два разных существующих ID источников и доступная база".into()),
-                        };
-                        self.match_count=outcome.0;
-                        self.match_preview=outcome.1;
-                        self.status=outcome.2;
+                        if let Some((left,right))=parsed.filter(|(left,right)|left!=right) {
+                            let db_path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+                            let (tx,rx)=bounded(1);
+                            self.match_rx=Some(rx);
+                            self.match_count=None;
+                            self.match_preview.clear();
+                            self.status="Сопоставление выполняется в фоновом потоке…".into();
+                            thread::spawn(move||{
+                                let result=(||->anyhow::Result<(u64,Vec<MatchRow>)>{
+                                    let db=Database::open(&db_path)?;
+                                    if !db.source_exists(left)? || !db.source_exists(right)? {
+                                        anyhow::bail!("указан несуществующий источник");
+                                    }
+                                    let count=matching::count_matches(&db.conn,left,right)?;
+                                    let rows=matching::sample_matches(&db.conn,left,right,50)?;
+                                    Ok((count,rows))
+                                })().map_err(|error|error.to_string());
+                                let _=tx.send(result);
+                            });
+                        } else {
+                            self.status="Укажите ID двух разных источников".into();
+                        }
                     }
                     if let Some(n)=self.match_count{ui.strong(format!("Уникальных совпадений: {n}"));}
                     egui::ScrollArea::vertical().max_height(360.0).show(ui,|ui|{
