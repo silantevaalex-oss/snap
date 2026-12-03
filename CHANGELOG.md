@@ -78,3 +78,7 @@
 - Canonicalized input paths before format checks to avoid symlink/extension mismatches.
 - Added output-path safety: never overwrite existing files or registered source datasets; partial exports are deleted on failure.
 - Reset stale source/match/journal/monitoring state when switching the active database.
+
+- Removed unused direct dependencies `hex` and `thiserror`.
+- Added UTF-8 validity to the diagnostic report and BOM handling for TXT/HEX as well as CSV/JSONL.
+- Protected registered input datasets and existing files from export overwrite; partial export files are removed when writes fail.
