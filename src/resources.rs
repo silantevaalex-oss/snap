@@ -27,3 +27,29 @@ impl ResourceSettings {
         self.cpu_percent = self.cpu_percent.clamp(25, 100);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resource_limits_are_clamped_to_safe_bounds() {
+        let mut settings=ResourceSettings {
+            batch_rows:0,queue_batches:99,disk_reserve_mib:1,cpu_percent:0
+        };
+        settings.clamp();
+        assert_eq!(settings.batch_rows,1_000);
+        assert_eq!(settings.queue_batches,4);
+        assert_eq!(settings.disk_reserve_mib,256);
+        assert_eq!(settings.cpu_percent,25);
+    }
+
+    #[test]
+    fn defaults_are_laptop_conservative() {
+        let settings=ResourceSettings::default();
+        assert_eq!(settings.batch_rows,10_000);
+        assert_eq!(settings.queue_batches,2);
+        assert_eq!(settings.disk_reserve_mib,256);
+        assert!(settings.cpu_percent<=75);
+    }
+}
