@@ -19,10 +19,10 @@ This file is the single current status record. A GitHub commit or static source 
 - Exact-match count and preview run in a worker.
 - CSV, JSONL and TXT export run in a worker and use create-new output semantics; existing files and registered input paths are protected.
 - Import uses bounded line/CSV record sizes, batched SQLite writes, per-source deduplication and cooperative cancellation.
-- Import parsing and SQLite writes now run as separate stages connected by a bounded queue (2 batches × 10,000 rows); the fixed topology uses one parser and one SQLite writer.
+- Import parsing and SQLite writes run as separate stages connected by a configurable bounded queue; the fixed topology uses one parser and one SQLite writer. Batch rows and queue depth are configurable.
 - Every input is fingerprinted with streaming SHA-256 before import. Identical content at a different path is rejected; interrupted imports on the original path can be replayed idempotently.
 - Committed import batches survive cancellation, parser errors and process crashes. A retry replays from byte zero (including GZIP); SQLite uniqueness prevents duplicate records and duplicate error-journal entries.
-- Import writer checks free space on the database volume before every batch and pauses below 256 MiB free space.
+- Import writer checks free space on the database volume before every batch and pauses below the configurable 256–8,192 MiB reserve.
 - SQLite WAL, prepared inserts, foreign keys, source-scoped unique index and file-backed temporary storage.
 - GZIP signature checks and multi-member GZIP decompression.
 - Address extraction is restricted to approved address fields. Metadata, private-key and WIF fields are excluded.
@@ -31,37 +31,36 @@ This file is the single current status record. A GitHub commit or static source 
 - Unknown BIN/BLF formats are rejected rather than guessed.
 - Duplicate source imports are rejected using normalized, canonicalized paths; regression test covers equivalent path spellings.
 - Pre-import disk-space estimate, configurable data directory, import progress, counters, read speed and cancellation control.
+- Settings persists target RAM budget (32–256 MiB, used to scale batch rows), batch size, queue depth, CPU throttle and disk reserve. RAM is an estimated application buffer target, not a hard process-memory quota; CPU is cooperatively throttled, not OS-enforced.
+- Results page supports 100-row pagination, substring search, address-field filtering and ascending/descending sorting. Each row carries both source IDs, field names, record numbers and original imported address values; CSV/JSONL export includes this provenance.
 
 ## Incomplete requirements
 
 ### Import and recovery
-- The importer is still a sequential reader/parser/writer worker. The full bounded multi-stage reader → parser/normalizer → SQLite writer pipeline is not implemented.
-- Durable crash recovery and resume are not implemented. The checkpoint table is not yet used to resume interrupted imports.
-- Cancellation and fatal import errors roll back/delete the partial source; this is not resume.
-- Source fingerprinting and content-based idempotency are not implemented.
-- Free-space is checked before import only; there is no continuous disk-space guard.
-- No configurable CPU/RAM/worker caps or adaptive batch controller.
+- The parser is one worker rather than a separate reader + multi-parser + normalizer topology; this is deliberate to cap concurrency on a laptop. SQLite writes run in a separate worker through a bounded queue.
+- Recovery replays from byte zero rather than seeking to the last checkpoint. GZIP must be decompressed and parsed again; committed rows are idempotent.
+- RAM control is a target estimate used to cap batch rows, not a hard OS process memory limit. CPU throttle is cooperative and approximate; there is no adaptive controller or OS CPU quota.
 
 ### Results and operations
-- Results currently show a bounded preview, not a paginated searchable result browser.
-- No result filters, multi-source comparison, sort controls or safe metadata propagation such as local_id.
+- Result filters cover address substring and imported address field; local_id is not retained as a separate indexed metadata column and multi-source comparison is not implemented.
+- Exports always include the full exact-match set for the selected pair, not only the currently filtered page/search view.
 - Match and export work in background threads, but there is no cancellation/progress channel for those operations.
 - Operation lifecycle journal (started/running/cancelled/failed/completed) is incomplete; the journal currently exposes import errors.
 - Diagnostic confidence is sample-based, not a full-file schema certification.
 - BLF and BIN remain unsupported until their real record formats are verified. Blockchair files are not assigned balance semantics.
 
 ### Build and delivery
-- Cargo.lock is not committed to the branch; reproducible dependency resolution is therefore not yet pinned in source control.
-- Vendor/offline dependency bundle is not committed.
-- Reproducible benchmark targets now cover TXT/CSV/JSONL import, exact-match count and paginated result query, and import system load with sampled process peak RSS/CPU (`cargo bench --locked --bench import_bench`, `matching_bench`, `system_load_bench`). They are committed but have not yet passed CI or been measured on the target laptop.
-- The current UI redesign and all recent source changes have not been compiled or run.
+- Cargo.lock is generated and committed by Windows CI on branch pushes; locked test/build commands are used afterward.
+- Vendor/offline bundle is generated in Windows CI and uploaded as a short-lived artifact; prepare_offline.bat also creates dist/snapshot-offline-deps.zip locally after validating offline metadata, tests and release build.
+- Reproducible benchmarks cover TXT/CSV/JSONL and unique HEX import, exact-match count/pagination, and import system load with sampled process peak RSS/CPU. CI runs 10,000-row smoke scenarios; target-laptop performance measurements remain outstanding.
+- The current UI redesign and recent source changes must pass the active Windows CI and still require app runtime smoke tests.
 - No Windows x64 release EXE, portable ZIP, source ZIP, final TEST_REPORT or SHA256SUMS has been verified for this revision.
 
 ## Verification performed in this environment
 
 - Reviewed the committed Rust source, importer, database, diagnostics, matching and build/package scripts.
 - Performed source-level consistency checks while editing the UI and asynchronous operation flow.
-- Confirmed this execution environment has no `rustc` or `cargo`; compilation, rustfmt and Rust tests could not be run here.
+- Windows CI has generated Cargo.lock and is being used for formatting, compilation, unit tests, clippy, release build and benchmark smoke tests. The active run result is recorded separately; do not infer success until every step completes.
 - No claim is made that the current source compiles, passes tests, launches correctly, survives minimize/restore, or meets performance targets.
 
 ## Release gate
