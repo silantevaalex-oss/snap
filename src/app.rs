@@ -95,10 +95,43 @@ impl SnapshotApp{
         self.status = result.unwrap_or_else(|e| format!("Ошибка экспорта: {e}"));
     }
     fn start_import(&mut self){
+        let path=PathBuf::from(self.file_path.trim());
+        if !path.is_file(){
+            self.status="Выберите существующий файл".into();
+            return;
+        }
+
+        // A manual diagnostic click is useful for inspection, but it must not
+        // be possible to bypass format validation by pressing Import directly.
+        let diagnostic = match diagnostics::inspect_file(&path) {
+            Ok(report) => report,
+            Err(error) => {
+                self.status=format!("Диагностика не пройдена: {error}");
+                return;
+            }
+        };
+        let format_supported = diagnostic.valid_address_samples > 0
+            && (diagnostic.detected_format.starts_with("JSONL")
+                || diagnostic.detected_format.starts_with("CSV")
+                || diagnostic.detected_format.starts_with("TSV")
+                || diagnostic.detected_format.starts_with("TXT"));
+        let opaque_supported = diagnostic.opaque20_samples > 0
+            && diagnostic.detected_format.starts_with("HEX");
+        self.diagnostic_report = format!(
+            "Формат: {}\\nУверенность по выборке: {}\\nРазмер: {} байт\\nGZIP: {}\\nПроба обрезана: {}\\nРазделитель: {}\\nЗаголовки: {}\\nСтрок образца: {}\\nВалидных адресов: {}\\nOpaque20: {}\\nОшибок образца: {}\\n{}",
+            diagnostic.detected_format, diagnostic.confidence, diagnostic.physical_bytes,
+            diagnostic.gzip, diagnostic.sample_truncated, diagnostic.delimiter,
+            diagnostic.headers.join(", "), diagnostic.sample_rows,
+            diagnostic.valid_address_samples, diagnostic.opaque20_samples,
+            diagnostic.invalid_samples, diagnostic.notes.join("; ")
+        );
+        if !format_supported && !opaque_supported {
+            self.status="Импорт заблокирован: в диагностической выборке не найдено подтверждённых адресов или opaque20-записей. Проверьте формат и заголовки.".into();
+            return;
+        }
+
         let Some(db)=self.db.take() else {self.status="База данных недоступна".into();return};
         let db_path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
-        let path=PathBuf::from(self.file_path.trim());
-        if !path.is_file(){self.status="Выберите существующий файл".into();self.db=Some(db);return}
         let input_size=std::fs::metadata(&path).map(|m|m.len()).unwrap_or(0);
         let compressed=path.file_name().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase().ends_with(".gz");
         let required=if compressed {1024u64*1024*1024} else {input_size.saturating_mul(3).saturating_add(512u64*1024*1024)};
