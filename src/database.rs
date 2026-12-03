@@ -19,7 +19,8 @@ fn normalized_path_key(path: &Path) -> String {
     } else {
         let parent = absolute.parent().unwrap_or(Path::new("."));
         let parent = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
-        parent.join(absolute.file_name().unwrap_or_default())
+        let file_name = absolute.file_name().unwrap_or_else(|| std::ffi::OsStr::new(""));
+        parent.join(file_name)
     };
     normalized.to_string_lossy().replace('/', "\\").to_lowercase()
 }
