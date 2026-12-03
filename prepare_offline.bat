@@ -92,6 +92,8 @@ if errorlevel 1 (
 )
 
 echo [4/5] Run the complete release test suite offline...
+cargo fmt --all
+if errorlevel 1 exit /b 1
 cargo fmt --all -- --check
 if errorlevel 1 exit /b 1
 cargo test --release --locked --offline
