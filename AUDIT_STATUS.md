@@ -63,7 +63,7 @@ This document distinguishes code that exists from code that has actually been ve
 - Error logging exists, but complete operation audit logs and structured rejection reasons are not yet complete.
 
 ### Build and release
-- `Cargo.lock` has not yet been committed to this branch; the build script generates it when absent.
+- `Cargo.lock` is not committed to this branch. The Windows build now validates the manifest/lock pair with `cargo metadata --locked` and regenerates the lock only when missing or stale; the resulting local lock is included in the source ZIP. Commit the generated lock from a Git checkout to make dependency resolution reproducible across machines.
 - The vendor/offline bundle is not generated until `prepare_offline.bat` is run on an internet-connected machine.
 - The updated code has **not yet been rebuilt or tested on the user's Windows machine**.
 - No verified EXE, portable ZIP, source ZIP, test report or SHA256 manifest has been produced for this corrected revision.
@@ -121,3 +121,11 @@ The complete tracked tree on `snapshot-2.0-hardening` was enumerated (26 files):
 - Release test/build commands use `--locked`; vendor generation also uses the lockfile.
 - Static inspection of the updated scripts was performed from the committed contents. PowerShell runtime, Cargo, rustfmt and Rust compiler execution remain unavailable in this environment.
 - No claim is made that the PowerShell regression test, Windows Rust tests, release build, EXE launch or package checks have passed.
+
+
+## Cargo lockfile recovery (2026-12-04)
+
+- The user's Windows log showed that `cargo test --release --locked` refused to update an existing but stale `Cargo.lock`.
+- `build.bat` now probes `cargo metadata --locked` before compilation. If the lock is absent or inconsistent with `Cargo.toml`, it regenerates the lock (offline when the vendor configuration is active), then validates it again under `--locked` before formatting/tests/build.
+- The committed branch still does not contain `Cargo.lock`; the generated lock is local to the user's checkout and included in the source archive. A real Git checkout can commit it to pin the dependency graph.
+- This is a script-level correction; Windows execution after this change is still required.
