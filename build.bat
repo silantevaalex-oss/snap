@@ -17,12 +17,9 @@ if errorlevel 1 (
   exit /b 1
 )
 
-if exist "dist\snapshot.exe" del /q "dist\snapshot.exe"
-if exist "dist\snapshot-portable.zip" del /q "dist\snapshot-portable.zip"
-if exist "dist\snapshot-source.zip" del /q "dist\snapshot-source.zip"
-if exist "dist\snapshot-offline-dependencies.zip" del /q "dist\snapshot-offline-dependencies.zip"
+rem Preserve the last known-good release until a complete new package is verified.
+if exist "dist\snapshot.exe.next" del /q "dist\snapshot.exe.next"
 if exist "dist\TEST_REPORT.txt" del /q "dist\TEST_REPORT.txt"
-if exist "dist\SHA256SUMS.txt" del /q "dist\SHA256SUMS.txt"
 
 echo [BUILD] Live output is displayed below and saved to dist\build-log.txt
 powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\build-live.ps1" -BatchPath "%~f0" -LogPath "%BUILD_LOG%"
@@ -134,7 +131,7 @@ if not exist "target\release\snapshot.exe" (
   echo ERROR: snapshot.exe not found.
   exit /b 1
 )
-copy /Y "target\release\snapshot.exe" "dist\snapshot.exe" >nul
+copy /Y "target\release\snapshot.exe" "dist\snapshot.exe.next" >nul
 if errorlevel 1 exit /b 1
 copy /Y "PORTABLE_README.md" "dist\PORTABLE_README.md" >nul
 if errorlevel 1 exit /b 1
