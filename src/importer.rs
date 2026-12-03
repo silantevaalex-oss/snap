@@ -127,7 +127,6 @@ fn flush(db:&mut Database, source:i64, batch:&mut Vec<(String,String,u64,String)
 }
 fn add_values(db:&mut Database, source:i64, batch:&mut Vec<(String,String,u64,String)>, stats:&mut ImportStats,
               raw:&str, no:u64, field:&str)->Result<()> {
-    stats.records_read += 1;
     let normalized = if field.starts_with("opaque20_") {
         normalize_opaque20_hex(raw)
     } else if field == "text" {
@@ -178,9 +177,18 @@ fn import_lines<R:Read>(db:&mut Database,source:i64,reader:R,fmt:Format,stats:&m
         no+=1;
         if no % 4096 == 0 { publish_progress(stats,progress,bytes); }
         if !valid_line { stats.errors+=1; db.add_error(source,no,"line exceeds 8 MiB")?; continue; }
-        let s=String::from_utf8_lossy(&line);
+        let s=match std::str::from_utf8(&line) {
+            Ok(value) => value,
+            Err(_) => {
+                stats.records_read += 1;
+                stats.errors += 1;
+                db.add_error(source,no,"invalid UTF-8; expected ASCII-compatible text")?;
+                continue;
+            }
+        };
         let value=s.trim();
         if value.is_empty(){continue}
+        stats.records_read += 1;
         match fmt {
             Format::HexLines => {
                 if normalize_opaque20_hex(value).is_some() {
@@ -206,10 +214,11 @@ fn import_jsonl<R:Read>(db:&mut Database,source:i64,reader:R,stats:&mut ImportSt
         if no % 4096 == 0 { publish_progress(stats,progress,bytes); }
         if !valid_line {stats.errors+=1;db.add_error(source,no,"JSONL line exceeds 8 MiB")?;continue}
         if line.iter().all(|b|b.is_ascii_whitespace()){continue}
-        let parsed:serde_json::Value=match serde_json::from_slice(&line){
+        stats.records_read += 1;
+        let json_line = if no == 1 { line.strip_prefix(&[0xEF,0xBB,0xBF]).unwrap_or(&line) } else { &line };
+        let parsed:serde_json::Value=match serde_json::from_slice(json_line){
             Ok(v)=>v,Err(e)=>{stats.errors+=1;db.add_error(source,no,&format!("invalid JSON: {e}"))?;continue}
         };
-        stats.records_read+=1;
         let mut found=false;
         if let Some(obj)=parsed.as_object(){
             for field in ADDRESS_FIELDS {
@@ -245,9 +254,9 @@ fn import_delimited<R:Read>(db:&mut Database,source:i64,reader:R,delimiter:u8,st
         if cancel.load(Ordering::Relaxed) { return Err(anyhow!("import cancelled by user")); }
         let no=idx as u64+1;
         if no % 4096 == 0 { publish_progress(stats,progress,bytes); }
+        stats.records_read += 1;
         match row {
             Ok(record)=>{
-                stats.records_read+=1;
                 for (i,field) in &indexes {
                     if let Some(v)=record.get(*i) {
                         if let Some(norm)=normalize_address(v){
