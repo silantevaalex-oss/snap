@@ -7,11 +7,10 @@ fn main() {
     let root=std::env::var_os("SNAPSHOT_BENCH_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
         .join(format!("snapshot-resource-bench-{}",std::process::id()));
     fs::create_dir_all(&root).expect("create benchmark directory");
-    let input=root.join("addresses.txt");
-    let addresses=["1BoatSLRHtKNngkdXEeobR76b53LETtpyT","1BitcoinEaterAddressDontSendf59kuE","3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy","1CounterpartyXXXXXXXXXXXXXXXUWLpVr"];
+    let input=root.join("unique.hex");
     let mut writer=std::io::BufWriter::new(fs::File::create(&input).unwrap());
     use std::io::Write;
-    for i in 0..rows { writeln!(writer,"{}",addresses[i%addresses.len()]).unwrap(); }
+    for i in 0..rows { writeln!(writer,"{i:040x}").unwrap(); }
     writer.flush().unwrap();
     let db_path=root.join("system.sqlite");
     let mut db=Database::open(&db_path).unwrap();
