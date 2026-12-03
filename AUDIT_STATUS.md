@@ -87,6 +87,9 @@ The complete tracked tree on `snapshot-2.0-hardening` was enumerated (26 files):
 - UI validates distinct existing source IDs and export paths; missing export directories are created.
 - Post-import SQLite optimization is now best-effort: a maintenance warning cannot misreport already committed source data as a failed import.
 - CSV/TSV readers now reject inconsistent record widths rather than silently accepting short/long rows.
+- Diagnostics now report UTF-8 validity and use the same extension-to-parser mapping as the importer; unknown extensions cannot be content-guessed into a supported format.
+- Input paths are canonicalized before format detection/import. Exports use create-new semantics, refuse existing paths, protect all registered input files and remove partial output files if a write fails.
+- Switching data directories clears stale source, match, journal and monitoring state.
 - Live build output is no longer printed twice. Offline preparation uses the same live terminal/log runner and now checks locked dependency metadata, runs release tests offline and builds offline.
 - The PowerShell preflight now executes the actual live runner against a temporary BAT that emits both stdout and stderr and exits with code 7; it checks the log and returned exit code.
 
