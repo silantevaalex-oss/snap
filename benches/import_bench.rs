@@ -55,7 +55,7 @@ fn main() {
     fs::create_dir_all(&root).expect("create benchmark directory");
     println!("Snapshot importer benchmark; rows={rows}; directory={}", root.display());
     run_case(&root, "txt", "txt", rows, |i| ADDRESSES[i % ADDRESSES.len()].to_string());
-    run_case(&root, "csv", "csv", rows, |i| format!("address,sequence\n{},{}", ADDRESSES[i % ADDRESSES.len()], i));
+    run_case(&root, "csv", "csv", rows, |i| if i == 0 { "address,sequence".to_string() } else { format!("{},{}", ADDRESSES[i % ADDRESSES.len()], i) });
     run_case(&root, "jsonl", "jsonl", rows, |i| format!("{{\"address\":\"{}\",\"local_id\":{i}}}", ADDRESSES[i % ADDRESSES.len()]));
     let _ = fs::remove_dir_all(root);
 }
