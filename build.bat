@@ -57,17 +57,21 @@ if errorlevel 1 (
 )
 
 if not defined VSCMD_VER (
+  rem Include Visual Studio Preview/Insiders instances (VS 18.x).
   set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
   if exist "!VSWHERE!" (
-    for /f "usebackq tokens=*" %%i in (`"!VSWHERE!" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"
+    for /f "usebackq tokens=*" %%i in (`"!VSWHERE!" -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"
     if defined VSINSTALL if exist "!VSINSTALL!\Common7\Tools\VsDevCmd.bat" (
+      echo Initializing MSVC environment from: !VSINSTALL!
       call "!VSINSTALL!\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
     )
   )
 )
 where link.exe >nul 2>nul
 if errorlevel 1 (
-  echo ERROR: MSVC linker not found. Install Visual Studio Build Tools with C++ build tools and Windows SDK.
+  echo ERROR: MSVC linker not found in PATH after Visual Studio environment setup.
+  echo Detected Visual Studio path: !VSINSTALL!
+  echo Check that the x64/x86 MSVC v143 build tools component is installed.
   exit /b 1
 )
 
