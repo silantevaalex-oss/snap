@@ -53,9 +53,9 @@ mod tests {
 
     #[test]
     fn validates_bip173_and_bip350_witness_vectors() {
-        let segwit = "BC1QW508D6QEJXTDG4Y5R3ZARVARYC5XW7KV8F3T4";
+        let segwit = "BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4";
         let taproot = "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0";
-        assert!(normalize_address(segwit).is_some());
+        assert_eq!(normalize_address(segwit), Some("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4".into()));
         assert!(normalize_address(taproot).is_some());
         assert!(normalize_address(
             "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqh2y7hd"
