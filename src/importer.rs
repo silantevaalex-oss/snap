@@ -244,7 +244,7 @@ fn import_delimited<R:Read>(db:&mut Database,source:i64,reader:R,delimiter:u8,st
     let mut rdr=csv::ReaderBuilder::new().delimiter(delimiter).flexible(true).from_reader(reader);
     let headers=rdr.headers()?.clone();
     let indexes:Vec<(usize,String)>=headers.iter().enumerate()
-        .filter(|(_,h)|ADDRESS_FIELDS.contains(&h.trim().to_ascii_lowercase().as_str()))
+        .filter(|(_,h)|ADDRESS_FIELDS.contains(&h.trim_start_matches('\u{feff}').trim().to_ascii_lowercase().as_str()))
         .map(|(i,h)|(i,h.to_string())).collect();
     if indexes.is_empty() {
         return Err(anyhow!("no searchable address columns found; expected address/legacy/legacy_uncompressed/nested_segwit/native_segwit"));
