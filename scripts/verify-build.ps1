@@ -28,7 +28,12 @@ if ($b -notmatch '(?i)cargo\s+test\s+--release\s+--locked') { throw 'Locked rele
 if ($b -notmatch '(?i)cargo\s+build\s+--release\s+--locked') { throw 'Locked release build step is missing' }
 if ($b -match '(?i)type\s+"%BUILD_LOG%"') { throw 'Build log is replayed after already being streamed live' }
 if ($b -notmatch '(?i)package-release\.ps1') { throw 'Build must use the dedicated PowerShell packaging script' }
-if ([IO.File]::ReadAllText($packager) -notmatch '(?i)portable-staging' -or [IO.File]::ReadAllText($packager) -notmatch '(?i)Copy-Item.*snapshot\.exe') { throw 'Portable archive must contain executable files at its root' }
+$packagerText = [IO.File]::ReadAllText($packager)
+if ($packagerText -notmatch '(?i)portable-staging' -or
+    $packagerText -notmatch '(?i)Copy-Item\s+-LiteralPath\s+\$exe\s+-Destination\s+\$stage' -or
+    $packagerText -notmatch '(?i)Compress-Archive\s+-Path\s+\(Join-Path\s+\$stage\s+''\*''\)\s+-DestinationPath\s+\$portableZip') {
+    throw 'Portable archive must stage snapshot.exe and PORTABLE_README.md at its root'
+}
 if ([IO.File]::ReadAllText($packager) -notmatch '(?i)WriteAllLines\(\$manifest,\s*\[string\[\]\]\$lines,\s*\[Text\.Encoding\]::ASCII\)') { throw 'Checksum manifest must be written as ASCII, not UTF-16' }
 if ($b -notmatch "(?i)ErrorActionPreference='Stop'") { throw 'Packaging PowerShell commands must fail on non-terminating errors' }
 if ($b -notmatch '(?i)Cargo\.lock') { throw 'Source archive must include Cargo.lock' }
