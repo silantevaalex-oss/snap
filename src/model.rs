@@ -1,0 +1,27 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ImportStats {
+    pub source_id: i64,
+    pub records_read: u64,
+    pub records_inserted: u64,
+    pub duplicates: u64,
+    pub errors: u64,
+    pub bytes_read: u64,
+    pub finished: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MatchRow {
+    pub value: String,
+    pub left_source: i64,
+    pub right_source: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct SourceInfo {
+    pub id: i64,
+    pub name: String,
+    pub record_count: i64,
+}
