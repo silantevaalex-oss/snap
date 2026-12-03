@@ -176,7 +176,12 @@ fn import_lines<R:Read>(db:&mut Database,source:i64,reader:R,fmt:Format,stats:&m
         let Some(valid_line)=read_bounded_line(&mut reader,&mut line)? else {break};
         no+=1;
         if no % 4096 == 0 { publish_progress(stats,progress,bytes); }
-        if !valid_line { stats.errors+=1; db.add_error(source,no,"line exceeds 8 MiB")?; continue; }
+        if !valid_line {
+            stats.records_read += 1;
+            stats.errors += 1;
+            db.add_error(source,no,"line exceeds 8 MiB")?;
+            continue;
+        }
         let s=match std::str::from_utf8(&line) {
             Ok(value) => value,
             Err(_) => {
@@ -212,7 +217,12 @@ fn import_jsonl<R:Read>(db:&mut Database,source:i64,reader:R,stats:&mut ImportSt
         let Some(valid_line)=read_bounded_line(&mut reader,&mut line)? else {break};
         no+=1;
         if no % 4096 == 0 { publish_progress(stats,progress,bytes); }
-        if !valid_line {stats.errors+=1;db.add_error(source,no,"JSONL line exceeds 8 MiB")?;continue}
+        if !valid_line {
+            stats.records_read += 1;
+            stats.errors += 1;
+            db.add_error(source,no,"JSONL line exceeds 8 MiB")?;
+            continue;
+        }
         if line.iter().all(|b|b.is_ascii_whitespace()){continue}
         stats.records_read += 1;
         let json_line = if no == 1 { line.strip_prefix(&[0xEF,0xBB,0xBF]).unwrap_or(&line) } else { &line };
