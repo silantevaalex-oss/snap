@@ -349,9 +349,9 @@ impl eframe::App for SnapshotApp{
         egui::Panel::top("top").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading(egui::RichText::new("SNAPSHOT").size(21.0).strong());
-                ui.label(egui::RichText::new("DATA WORKSPACE").small().color(egui::Color32::GRAY));
+                ui.label(egui::RichText::new("DATA WORKSPACE").small().color(egui::Color32::from_gray(145)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let color = if busy { egui::Color32::YELLOW } else if ready { egui::Color32::LIGHT_GREEN } else { egui::Color32::GRAY };
+                    let color = if busy { egui::Color32::from_rgb(245, 190, 75) } else if ready { egui::Color32::from_rgb(80, 190, 135) } else { egui::Color32::GRAY };
                     ui.label(egui::RichText::new(&self.status).color(color).small());
                 });
             });
@@ -376,6 +376,11 @@ impl eframe::App for SnapshotApp{
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(8.0);
+                let source_list_for_labels = self.sources.clone();
+                let source_label = |id: &str| id.parse::<i64>().ok()
+                    .and_then(|n| source_list_for_labels.iter().find(|source| source.id == n))
+                    .map(|source| format!("{} · {} записей", source.name, source.record_count))
+                    .unwrap_or_else(|| "Источник не выбран".into());
                 match self.page {
                     Page::Overview => {
                         ui.heading("Рабочая панель");
@@ -469,23 +474,19 @@ impl eframe::App for SnapshotApp{
                         ui.heading("Точное сопоставление");
                         ui.label("Выберите два источника. Совпадение подтверждается запросом к SQLite.");
                         let sources = self.sources.clone();
-                        let label = |id: &str| id.parse::<i64>().ok()
-                            .and_then(|n| sources.iter().find(|s| s.id == n))
-                            .map(|s| format!("{} · {} записей", s.name, s.record_count))
-                            .unwrap_or_else(|| "Выберите источник".into());
                         ui.add_space(10.0);
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
                                     ui.label("ИСТОЧНИК A");
-                                    egui::ComboBox::from_id_salt("source_a").selected_text(label(&self.left_id)).show_ui(ui, |ui| {
+                                    egui::ComboBox::from_id_salt("source_a").selected_text(source_label(&self.left_id)).show_ui(ui, |ui| {
                                         for s in &sources { ui.selectable_value(&mut self.left_id, s.id.to_string(), format!("{} · #{}", s.name, s.id)); }
                                     });
                                 });
                                 ui.add_space(12.0);
                                 ui.vertical(|ui| {
                                     ui.label("ИСТОЧНИК B");
-                                    egui::ComboBox::from_id_salt("source_b").selected_text(label(&self.right_id)).show_ui(ui, |ui| {
+                                    egui::ComboBox::from_id_salt("source_b").selected_text(source_label(&self.right_id)).show_ui(ui, |ui| {
                                         for s in &sources { ui.selectable_value(&mut self.right_id, s.id.to_string(), format!("{} · #{}", s.name, s.id)); }
                                     });
                                 });
@@ -519,7 +520,7 @@ impl eframe::App for SnapshotApp{
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.label(egui::RichText::new("ТОЧНЫХ СОВПАДЕНИЙ").small().color(egui::Color32::GRAY));
                             ui.heading(egui::RichText::new(self.match_count.map(|n| n.to_string()).unwrap_or_else(|| "Ожидание результата…".into())).size(30.0));
-                            ui.label(format!("A: {}    B: {}", label(&self.left_id), label(&self.right_id)));
+                            ui.label(format!("A: {}    B: {}", source_label(&self.left_id), source_label(&self.right_id)));
                         });
                         ui.add_space(8.0);
                         ui.label("Файл экспорта");
