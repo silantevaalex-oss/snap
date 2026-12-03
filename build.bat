@@ -109,7 +109,7 @@ copy /Y "PORTABLE_README.md" "dist\PORTABLE_README.md" >nul
 if errorlevel 1 exit /b 1
 
 echo [4/4] Create release archives...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$items=@('Cargo.toml','Cargo.lock','rust-toolchain.toml','src','tests','README.md','CHANGELOG.md','LICENSE','SNAPSHOT_2.0_SPEC.md','build.bat','prepare_offline.bat','PORTABLE_README.md'); Compress-Archive -Path $items -DestinationPath 'dist\snapshot-source.zip' -Force"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$items=@('Cargo.toml','Cargo.lock','rust-toolchain.toml','src','tests','README.md','CHANGELOG.md','LICENSE','SNAPSHOT_2.0_SPEC.md','AUDIT_STATUS.md','build.bat','prepare_offline.bat','PORTABLE_README.md'); Compress-Archive -Path $items -DestinationPath 'dist\snapshot-source.zip' -Force"
 if errorlevel 1 exit /b 1
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Compress-Archive -Path 'dist\snapshot.exe','dist\PORTABLE_README.md' -DestinationPath 'dist\snapshot-portable.zip' -Force"
 if errorlevel 1 exit /b 1
