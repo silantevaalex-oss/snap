@@ -140,19 +140,13 @@ copy /Y "PORTABLE_README.md" "dist\PORTABLE_README.md" >nul
 if errorlevel 1 exit /b 1
 
 echo [4/4] Create release archives...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $items=@('.gitignore','.gitattributes','Cargo.toml','Cargo.lock','rust-toolchain.toml','src','tests','scripts','README.md','CHANGELOG.md','LICENSE','SNAPSHOT_2.0_SPEC.md','AUDIT_STATUS.md','build.bat','prepare_offline.bat','PORTABLE_README.md'); Compress-Archive -Path $items -DestinationPath 'dist\snapshot-source.zip' -Force"
+powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\package-release.ps1" -Root "%CD%"
 if errorlevel 1 exit /b 1
 if not exist "dist\snapshot-source.zip" (echo ERROR: Source archive was not created.& exit /b 1)
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $stage='dist\portable-staging'; if(Test-Path $stage){Remove-Item $stage -Recurse -Force}; New-Item -ItemType Directory -Path $stage | Out-Null; Copy-Item 'dist\snapshot.exe','dist\PORTABLE_README.md' -Destination $stage -Force; Compress-Archive -Path 'dist\portable-staging\*' -DestinationPath 'dist\snapshot-portable.zip' -Force; Remove-Item $stage -Recurse -Force"
 if errorlevel 1 exit /b 1
+if not exist "dist\snapshot-source.zip" (echo ERROR: Source archive was not created.& exit /b 1)
 if not exist "dist\snapshot-portable.zip" (echo ERROR: Portable archive was not created.& exit /b 1)
-if exist "vendor\." if exist ".cargo\config.toml" (
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; Compress-Archive -Path 'Cargo.lock','vendor','.cargo' -DestinationPath 'dist\snapshot-offline-dependencies.zip' -Force"
-  if errorlevel 1 exit /b 1
-  if not exist "dist\snapshot-offline-dependencies.zip" (echo ERROR: Offline dependency archive was not created.& exit /b 1)
-)
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $names=@('snapshot.exe','PORTABLE_README.md','snapshot-portable.zip','snapshot-source.zip','TEST_REPORT.txt'); if(Test-Path 'dist\snapshot-offline-dependencies.zip'){$names+= 'snapshot-offline-dependencies.zip'}; $lines=@(); foreach($name in $names){$file=Join-Path 'dist' $name; if(!(Test-Path -LiteralPath $file -PathType Leaf)){throw ('Missing release artifact: '+$name)}; $hash=Get-FileHash -LiteralPath $file -Algorithm SHA256; $lines+=('{0}  {1}' -f $hash.Hash.ToLowerInvariant(),$name)}; [IO.File]::WriteAllLines('dist\SHA256SUMS.txt',[string[]]$lines,[Text.Encoding]::ASCII)"
-if errorlevel 1 exit /b 1
+if not exist "dist\SHA256SUMS.txt" (echo ERROR: SHA256 manifest was not created.& exit /b 1)
 
 echo Build, tests, packaging and SHA256 generation completed.
 exit /b 0
