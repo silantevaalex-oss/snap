@@ -123,7 +123,8 @@ impl SnapshotApp{
     }
 }
 impl eframe::App for SnapshotApp{
-    fn update(&mut self,ctx:&egui::Context,_frame:&mut eframe::Frame){
+    fn ui(&mut self,ui:&mut egui::Ui,_frame:&mut eframe::Frame){
+        let ctx = ui.ctx().clone();
         if let Some(rx)=&self.import_rx{
             if let Ok(result)=rx.try_recv(){
                 self.status=match result{
@@ -136,19 +137,19 @@ impl eframe::App for SnapshotApp{
                 self.refresh_sources();
             }else{ctx.request_repaint_after(std::time::Duration::from_millis(300));}
         }
-        egui::TopBottomPanel::top("top").show(ctx,|ui|{
+        egui::Panel::top("top").show(ui,|ui|{
             ui.horizontal(|ui|{
                 ui.heading("Snapshot");
                 ui.separator();
                 ui.label("Потоковый импорт · локальная индексация · точное сопоставление");
             });
         });
-        egui::SidePanel::left("navigation").resizable(false).default_width(155.0).show(ctx,|ui|{
+        egui::Panel::left("navigation").resizable(false).default_size(155.0).show(ui,|ui|{
             ui.heading("Разделы"); ui.separator();
             for (page,label) in Page::all(){if ui.selectable_label(self.page==page,label).clicked(){self.page=page;}}
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min),|ui|{ui.separator();ui.label("Snapshot 1.0 · локально");});
         });
-        egui::CentralPanel::default().show(ctx,|ui|{
+        egui::CentralPanel::default().show_inside(ui,|ui|{
             match self.page{
                 Page::Overview=>{
                     ui.heading("Обзор");
