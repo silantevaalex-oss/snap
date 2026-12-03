@@ -8,7 +8,7 @@ brute-force private keys and does not require Bitcoin Core.
 
 - Rust desktop application using eframe/egui.
 - SQLite database stored in a user-selected data directory (default: `D:\\SnapshotData`).
-- Streaming CSV/TSV, JSONL, TXT, HEX and fixed-width 20-byte BIN import.
+- Streaming CSV/TSV, JSONL, TXT and HEX import; unverified BIN/BLF formats are rejected.
 - GZIP decompression as a stream, detected by gzip magic bytes.
 - Batched SQLite writes, WAL, prepared statements and bounded import batches.
 - Import counters, duplicate counts and bounded error messages stored in SQLite.
@@ -68,7 +68,7 @@ the Matching page to compare two source IDs.
 
 The current source is an in-progress implementation, not a production-verified release. The Import page discovers only the five approved filenames in `D:\\baza`, verifies the GZIP signature and never imports automatically. The pre-import inspector samples up to 2 MiB, reports real CSV/TSV headers and candidate formats, and counts valid address, opaque20 and invalid samples. Unverified HEX/TXT/Blockchair/BIN/BLF discovery candidates remain disabled until their complete source-specific rules are confirmed. GZIP header probing preserves the full stream. Address imports validate checksums; opaque20 values are namespaced separately. Unknown extensions and delimited files without approved address columns are rejected. Fatal errors and user cancellation roll back the incomplete source. Progress snapshots are shown in Monitoring, matching previews up to 50 values, and results export as CSV/JSONL/TXT.
 
-Durable resume after interruption, safe checkpoint/offset recovery (including GZIP replay), free-disk checks, configurable resource limits, full benchmark coverage, complete offline dependency packaging and Windows release verification remain outstanding. The offline preparation script is provided, but the vendor bundle and Cargo.lock are generated on a Windows machine with Rust. Performance must be measured on the target D: drive before throughput claims are made.
+Durable resume after interruption, safe checkpoint/offset recovery (including GZIP replay), continuous free-disk monitoring during import, configurable resource limits, full benchmark coverage, complete offline dependency packaging and Windows release verification remain outstanding. The offline preparation script is provided, but the vendor bundle and Cargo.lock are generated on a Windows machine with Rust. Performance must be measured on the target D: drive before throughput claims are made.
 
 Large-file performance must be benchmarked on the target D: drive and laptop before
 making throughput claims.
@@ -76,7 +76,7 @@ making throughput claims.
 
 ## Full Snapshot 2.0 specification
 
-The complete product, architecture, import-safety, performance, recovery, testing, and offline-release requirements are recorded in [SNAPSHOT_2.0_SPEC.md](SNAPSHOT_2.0_SPEC.md). This specification describes the target; it does not imply that every item is already implemented.
+The complete product, architecture, import-safety, performance, recovery, testing, and offline-release requirements are recorded in [SNAPSHOT_2.0_SPEC.md](SNAPSHOT_2.0_SPEC.md). The current implementation and pending work are tracked separately in [AUDIT_STATUS.md](AUDIT_STATUS.md).
 
 ## Diagnostics, matching and exports
 
@@ -86,7 +86,7 @@ Within each source, exact duplicate normalized values are deduplicated by a uniq
 
 ## Windows build
 
-Requirements: Windows 10/11 x64, Rust stable MSVC toolchain, and Visual Studio Build Tools with the C++ build tools/Windows SDK. Run `BUILD.bat`: it creates Cargo.lock if absent, checks formatting, runs release tests, builds the executable, and creates source/portable archives plus SHA-256 checksums. On a machine with vendored dependencies and `.cargo/config.toml`, Cargo runs offline.
+Requirements: Windows 10/11 x64, Rust stable MSVC toolchain, and Visual Studio Build Tools with the C++ build tools/Windows SDK. Run `BUILD.bat`: it creates Cargo.lock if absent, checks formatting, runs release tests, builds the executable, and creates source/portable archives plus SHA-256 checksums. The terminal stays open and the full log is saved as `dist\\build-log.txt`. On a machine with vendored dependencies and `.cargo/config.toml`, Cargo runs offline.
 
 To prepare dependencies for an offline machine, run `prepare_offline.bat` once on an internet-connected Windows machine with Rust installed. Keep `Cargo.lock`, `vendor/` and `.cargo/config.toml` together. Copy the project folder to the offline PC and run `BUILD.bat`. A clean PC still needs the Rust MSVC compiler and Windows SDK; dependency vendoring does not bundle a compiler.
 
