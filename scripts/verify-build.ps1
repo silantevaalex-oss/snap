@@ -7,8 +7,9 @@ $build = Join-Path $Root 'build.bat'
 $offline = Join-Path $Root 'prepare_offline.bat'
 $cargo = Join-Path $Root 'Cargo.toml'
 $live = Join-Path $Root 'scripts\build-live.ps1'
+$packager = Join-Path $Root 'scripts\package-release.ps1'
 
-foreach ($file in @($build, $offline, $cargo, $live)) {
+foreach ($file in @($build, $offline, $cargo, $live, $packager)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
         throw "Required build file is missing: $file"
     }
@@ -26,9 +27,9 @@ if ($o -notmatch '(?i)cargo\s+fmt\s+--all\s*\r?\n' -or $o -notmatch '(?i)cargo\s
 if ($b -notmatch '(?i)cargo\s+test\s+--release\s+--locked') { throw 'Locked release test step is missing' }
 if ($b -notmatch '(?i)cargo\s+build\s+--release\s+--locked') { throw 'Locked release build step is missing' }
 if ($b -match '(?i)type\s+"%BUILD_LOG%"') { throw 'Build log is replayed after already being streamed live' }
-if ($b -notmatch '(?i)SHA256SUMS\.txt') { throw 'Checksum packaging is missing' }
-if ($b -notmatch '(?i)portable-staging') { throw 'Portable archive must contain executable files at its root' }
-if ($b -notmatch '(?i)WriteAllLines.*Encoding\]::ASCII') { throw 'Checksum manifest must be written as ASCII, not UTF-16' }
+if ($b -notmatch '(?i)package-release\.ps1') { throw 'Build must use the dedicated PowerShell packaging script' }
+if ([IO.File]::ReadAllText($packager) -notmatch '(?i)portable-staging' -or [IO.File]::ReadAllText($packager) -notmatch '(?i)Copy-Item.*snapshot\.exe') { throw 'Portable archive must contain executable files at its root' }
+if ([IO.File]::ReadAllText($packager) -notmatch '(?i)WriteAllLines\(\$manifest,\s*\[string\[\]\]\$lines,\s*\[Text\.Encoding\]::ASCII\)') { throw 'Checksum manifest must be written as ASCII, not UTF-16' }
 if ($b -notmatch "(?i)ErrorActionPreference='Stop'") { throw 'Packaging PowerShell commands must fail on non-terminating errors' }
 if ($b -notmatch '(?i)Cargo\.lock') { throw 'Source archive must include Cargo.lock' }
 if ($o -notmatch '(?i)cargo\s+generate-lockfile') { throw 'Offline preparation does not generate Cargo.lock' }
