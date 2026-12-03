@@ -93,7 +93,7 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
         };
         result.delimiter = if delimiter == b'\t' { "TAB".into() } else { "comma".into() };
         result.detected_format = if delimiter == b'\t' { "TSV-кандидат".into() } else { "CSV-кандидат".into() };
-        let mut csv = csv::ReaderBuilder::new().delimiter(delimiter).flexible(true).from_reader(text.as_bytes());
+        let mut csv = csv::ReaderBuilder::new().delimiter(delimiter).from_reader(text.as_bytes());
         if let Ok(headers) = csv.headers() {
             result.headers = headers.iter().map(str::to_owned).collect();
             let indexes: Vec<usize> = result.headers.iter().enumerate()
