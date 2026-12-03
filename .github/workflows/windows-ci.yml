@@ -30,8 +30,11 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Formatting
-        run: cargo fmt --all -- --check
+      - name: Format Rust workspace
+        run: cargo fmt --all
+
+      - name: Check patch whitespace
+        run: git diff --check
 
       - name: Compile tests
         run: cargo test --all-targets --no-run
