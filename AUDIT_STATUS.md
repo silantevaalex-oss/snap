@@ -49,7 +49,7 @@ This file is the single current status record. A GitHub commit or static source 
 ### Build and delivery
 - Cargo.lock is not committed to the branch; reproducible dependency resolution is therefore not yet pinned in source control.
 - Vendor/offline dependency bundle is not committed.
-- No benchmark suite has been executed on the target laptop.
+- A dependency-light benchmark harness now covers TXT, CSV and JSONL import (`cargo bench --bench import_bench`); it has not been executed here or on the target laptop, and does not yet cover matching, recovery, resource caps or end-to-end throughput.
 - The current UI redesign and all recent source changes have not been compiled or run.
 - No Windows x64 release EXE, portable ZIP, source ZIP, final TEST_REPORT or SHA256SUMS has been verified for this revision.
 
