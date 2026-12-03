@@ -239,6 +239,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn identical_content_fingerprint_is_rejected_across_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("snapshot.sqlite");
+        let mut db = Database::open(&db_path).unwrap();
+        db.create_source_fingerprinted("first", "D:\\data\\first.txt", Some("same-sha256")).unwrap();
+        let error = db.create_source_fingerprinted("copy", "D:\\data\\copy.txt", Some("same-sha256")).unwrap_err();
+        assert!(error.to_string().contains("идентичным содержимым"));
+        assert_eq!(db.sources().unwrap().len(), 1);
+    }
+
+    #[test]
     fn duplicate_source_path_is_rejected() {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("snapshot.sqlite");
