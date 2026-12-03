@@ -149,7 +149,7 @@ impl SnapshotApp{
         let file_name=path.file_name().and_then(|name|name.to_str()).unwrap_or("").to_ascii_lowercase();
         let logical_name=file_name.strip_suffix(".gz").unwrap_or(&file_name);
         let supported_extension=[".csv",".tsv",".jsonl",".ndjson",".txt",".hex"]
-            .iter().any(|extension|logical_name.ends_with(extension));
+            .iter().any(|extension|logical_name.ends_with(*extension));
         if !supported_extension {
             self.status="Импорт заблокирован: расширение файла не поддерживается".into();
             return;
@@ -195,7 +195,9 @@ impl SnapshotApp{
             self.db=Some(db);
             return;
         }
-        let name=if self.source_name.trim().is_empty(){path.file_name().unwrap_or_default().to_string_lossy().to_string()}else{self.source_name.clone()};
+        let name=if self.source_name.trim().is_empty(){
+            path.file_name().map(|name|name.to_string_lossy().into_owned()).unwrap_or_else(||"import".into())
+        }else{self.source_name.clone()};
         let (tx,rx)=bounded(1);
         self.import_rx=Some(rx);
         self.import_stats=Arc::new(Mutex::new(ImportStats::default()));
