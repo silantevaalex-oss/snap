@@ -52,6 +52,20 @@ mod tests {
     }
 
     #[test]
+    fn validates_bip173_and_bip350_witness_vectors() {
+        let segwit = "BC1QW508D6QEJXTDG4Y5R3ZARVARYC5XW7KV8F3T4";
+        let taproot = "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0";
+        assert!(normalize_address(segwit).is_some());
+        assert!(normalize_address(taproot).is_some());
+        assert!(normalize_address(
+            "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqh2y7hd"
+        ).is_none());
+        assert!(normalize_address(
+            "tb1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vpggkg4j"
+        ).is_none());
+    }
+
+    #[test]
     fn opaque20_is_separate_from_addresses() {
         let value = normalize_opaque20_hex("AABBCCDDEEFF00112233445566778899AABBCCDD").unwrap();
         assert!(value.starts_with("opaque20:"));
