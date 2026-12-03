@@ -122,6 +122,17 @@ try {
         $fixtureArchive.Dispose()
     }
 
+    $sourceFixture = [IO.Compression.ZipFile]::OpenRead((Join-Path $packageDist 'snapshot-source.zip'))
+    try {
+        $sourceFixtureEntries = @($sourceFixture.Entries | ForEach-Object { $_.FullName })
+        foreach ($requiredEntry in @('.gitignore', '.gitattributes', 'Cargo.toml', 'Cargo.lock')) {
+            if ($sourceFixtureEntries -notcontains $requiredEntry) {
+                throw "Source fixture ZIP is missing required entry: $requiredEntry"
+            }
+        }
+    }
+    finally { $sourceFixture.Dispose() }
+
     $fixtureManifest = Get-Content -LiteralPath (Join-Path $packageDist 'SHA256SUMS.txt') -Raw
     $fixtureHash = (Get-FileHash -LiteralPath (Join-Path $packageDist 'snapshot.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($fixtureManifest -notmatch [regex]::Escape("$fixtureHash  snapshot.exe")) {
