@@ -112,6 +112,14 @@ impl SnapshotApp{
     }
     fn start_import(&mut self){
         let path=PathBuf::from(self.file_path.trim());
+        let file_name=path.file_name().and_then(|name|name.to_str()).unwrap_or("").to_ascii_lowercase();
+        let logical_name=file_name.strip_suffix(".gz").unwrap_or(&file_name);
+        let supported_extension=[".csv",".tsv",".jsonl",".ndjson",".txt",".hex"]
+            .iter().any(|extension|logical_name.ends_with(extension));
+        if !supported_extension {
+            self.status="Импорт заблокирован: расширение файла не поддерживается".into();
+            return;
+        }
         if !path.is_file(){
             self.status="Выберите существующий файл".into();
             return;
