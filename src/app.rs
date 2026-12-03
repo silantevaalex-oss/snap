@@ -29,6 +29,7 @@ pub struct SnapshotApp{
     startup_rx:Option<Receiver<Result<(Database,Vec<DiscoveredFile>),String>>>,
     import_rx:Option<Receiver<Result<(ImportStats,String),String>>>,
     match_rx:Option<Receiver<Result<(u64,Vec<MatchRow>),String>>>,
+    export_rx:Option<Receiver<Result<String,String>>>,
     import_stats:Arc<Mutex<ImportStats>>,
     export_path:String,
     diagnostic_report:String,
@@ -55,7 +56,7 @@ impl SnapshotApp{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
             db:None,sources:vec![],discovered_files:vec![],startup_rx:Some(startup_rx),
             left_id:String::new(),right_id:String::new(),match_count:None,
-            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,match_rx:None,
+            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,match_rx:None,export_rx:None,
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
             diagnostic_report:String::new(),match_preview:vec![],journal_entries:vec![],
@@ -108,44 +109,52 @@ impl SnapshotApp{
         }
     }
     fn export_matches_with(&mut self, format: &str) {
-        let parsed = self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
-        let export_base = self.export_path.trim();
-        if export_base.is_empty() {
-            self.status = "Укажите путь для файла экспорта".into();
+        if self.export_rx.is_some() {
+            self.status="Экспорт уже выполняется".into();
             return;
         }
-        let mut path = PathBuf::from(export_base);
-        let extension = match format { "jsonl" => "jsonl", "txt" => "txt", _ => "csv" };
+        let parsed=self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
+        let Some((left,right))=parsed.filter(|(left,right)|left!=right) else {
+            self.status="Укажите ID двух разных источников".into();
+            return;
+        };
+        let export_base=self.export_path.trim();
+        if export_base.is_empty() {
+            self.status="Укажите путь для файла экспорта".into();
+            return;
+        }
+        let mut path=PathBuf::from(export_base);
+        let extension=match format {"jsonl"=>"jsonl","txt"=>"txt",_=>"csv"};
         path.set_extension(extension);
-        let result: anyhow::Result<String> = (|| {
-            let (left, right) = parsed.ok_or_else(|| anyhow::anyhow!("Укажите ID двух источников"))?;
-            if left == right {
-                anyhow::bail!("Для сопоставления нужны два разных источника");
-            }
-            if path.as_os_str().is_empty() {
-                anyhow::bail!("Укажите путь для файла экспорта");
-            }
-            let db = self.db.as_ref().ok_or_else(|| anyhow::anyhow!("База данных недоступна"))?;
-            if !db.source_exists(left)? || !db.source_exists(right)? {
-                anyhow::bail!("Один из указанных ID источников не существует");
-            }
-            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-                std::fs::create_dir_all(parent)?;
-            }
-            if db.is_source_path(&path)? {
-                anyhow::bail!("Нельзя экспортировать поверх исходного файла, зарегистрированного в базе");
-            }
-            if path.exists() {
-                anyhow::bail!("Файл экспорта уже существует; укажите новый путь, чтобы не перезаписать данные");
-            }
-            let exported = match format {
-                "jsonl" => matching::export_matches_jsonl(&db.conn,left,right,&path),
-                "txt" => matching::export_matches_txt(&db.conn,left,right,&path),
-                _ => matching::export_matches(&db.conn,left,right,&path),
-            }?;
-            Ok(format!("Экспортировано {format}: {exported} · {}",path.display()))
-        })();
-        self.status = result.unwrap_or_else(|e| format!("Ошибка экспорта: {e}"));
+        let db_path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+        let format=format.to_string();
+        let (tx,rx)=bounded(1);
+        self.export_rx=Some(rx);
+        self.status=format!("Подготовка экспорта {format}…");
+        thread::spawn(move||{
+            let result=(||->anyhow::Result<String>{
+                let db=Database::open(&db_path)?;
+                if !db.source_exists(left)? || !db.source_exists(right)? {
+                    anyhow::bail!("один из указанных ID источников не существует");
+                }
+                if let Some(parent)=path.parent().filter(|p|!p.as_os_str().is_empty()) {
+                    std::fs::create_dir_all(parent)?;
+                }
+                if db.is_source_path(&path)? {
+                    anyhow::bail!("нельзя экспортировать поверх зарегистрированного исходного файла");
+                }
+                if path.exists() {
+                    anyhow::bail!("файл уже существует; укажите новый путь");
+                }
+                let exported=match format.as_str() {
+                    "jsonl"=>matching::export_matches_jsonl(&db.conn,left,right,&path)?,
+                    "txt"=>matching::export_matches_txt(&db.conn,left,right,&path)?,
+                    _=>matching::export_matches(&db.conn,left,right,&path)?,
+                };
+                Ok(format!("Экспортировано {format}: {exported} · {}",path.display()))
+            })().map_err(|error|error.to_string());
+            let _=tx.send(result);
+        });
     }
     fn start_import(&mut self){
         let path=PathBuf::from(self.file_path.trim());
@@ -263,6 +272,19 @@ impl eframe::App for SnapshotApp{
             Some(Err(TryRecvError::Disconnected))=>{
                 self.match_rx=None;
                 self.status="Поток сопоставления завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None=>{}
+        }
+        let export_poll=self.export_rx.as_ref().map(|rx|rx.try_recv());
+        match export_poll {
+            Some(Ok(result))=>{
+                self.status=result.unwrap_or_else(|error|format!("Ошибка экспорта: {error}"));
+                self.export_rx=None;
+            }
+            Some(Err(TryRecvError::Disconnected))=>{
+                self.export_rx=None;
+                self.status="Поток экспорта завершился аварийно".into();
             }
             Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             None=>{}
