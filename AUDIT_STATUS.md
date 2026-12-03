@@ -90,6 +90,8 @@ The complete tracked tree on `snapshot-2.0-hardening` was enumerated (26 files):
 - Diagnostics now report UTF-8 validity and use the same extension-to-parser mapping as the importer; unknown extensions cannot be content-guessed into a supported format.
 - Input paths are canonicalized before format detection/import. Exports use create-new semantics, refuse existing paths, protect all registered input files and remove partial output files if a write fails.
 - Switching data directories clears stale source, match, journal and monitoring state.
+- Direct export functions now use create-new files and a cleanup guard, preventing overwrite races and deleting partial outputs on write failure. The UI additionally refuses existing paths and registered input files.
+- Removed unused direct dependencies `hex` and `thiserror` from Cargo.toml.
 - Live build output is no longer printed twice. Offline preparation uses the same live terminal/log runner and now checks locked dependency metadata, runs release tests offline and builds offline.
 - The PowerShell preflight now executes the actual live runner against a temporary BAT that emits both stdout and stderr and exits with code 7; it checks the log and returned exit code.
 
