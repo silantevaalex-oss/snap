@@ -67,7 +67,7 @@ the Matching page to compare two source IDs.
 
 The current source is an in-progress implementation, not a production-verified release. The Import page discovers only the five approved filenames in `D:\\baza`, verifies the GZIP signature and never imports automatically. Before every import, the inspector samples up to 8 MiB, reports candidate format, extension-selected CSV/TSV delimiter, headers and valid-address/opaque20/error counts. The sample is evidence, not full-file certification. TXT accepts checksum-valid P2PKH; HEX lines are namespaced as opaque20; BIN and BLF remain blocked. Blockchair TSV is accepted only when an approved address header and valid address samples are present; numeric balances are not interpreted. GZIP header probing preserves the full stream. Unknown extensions and delimited files without approved address columns are rejected. Fatal errors and user cancellation roll back the incomplete source. Progress snapshots are shown in Monitoring, matching previews up to 100 values, and results export as CSV/JSONL/TXT.
 
-Durable resume after interruption, safe checkpoint/offset recovery (including GZIP replay), continuous free-disk monitoring during import, configurable resource limits, full benchmark coverage, complete offline dependency packaging and Windows release verification remain outstanding. The offline preparation script is provided, but the vendor bundle and Cargo.lock are generated on a Windows machine with Rust. Performance must be measured on the target D: drive before throughput claims are made.
+Imports retain committed batches and can be replayed from byte zero after interruption; GZIP inputs are replayed rather than seeking to compressed offsets. The Settings page exposes bounded batch size, queue depth, disk reserve and a cooperative parser CPU throttle. The Results page supports substring search, address-field filtering, sorting and 100-row pages; CSV/JSONL exports include source field and record provenance. Reproducible import, matching and system-load benchmarks are available. The Windows CI generates and commits Cargo.lock on branch pushes. prepare_offline.bat generates the vendor tree and .cargo/config.toml, verifies locked offline tests/build, and packages these files with Cargo.lock into dist\snapshot-offline-deps.zip.
 
 Large-file performance must be benchmarked on the target D: drive and laptop before
 making throughput claims.
@@ -93,8 +93,23 @@ To prepare dependencies for an offline machine, run `prepare_offline.bat` once o
 
 The Monitoring page receives periodic progress snapshots with physical bytes read, total input bytes, parsed records, inserted rows, duplicates and errors. Import runs on a worker thread. The user can request cancellation; cancellation is cooperative at input-record/chunk boundaries and deletes the incomplete source so partial data is not mistaken for a finished import. This is rollback-on-cancel, not resumable import.
 
-The Settings page lets the user choose the data directory. The choice is persisted in `snapshot.settings` beside the executable; `SNAPSHOT_DATA_DIR` overrides it. The default remains `D:\SnapshotData`.
+The Settings page lets the user choose the data directory. The choice is persisted in `snapshot.settings` beside the executable; `SNAPSHOT_DATA_DIR` overrides it. The default remains `D:\SnapshotData`. Resource settings are stored as `snapshot.resources.json` inside the selected data directory and are applied to the next import. The CPU percentage is a cooperative parser duty target, not an operating-system hard CPU quota.
 
 The importer caps individual TXT/HEX/JSONL lines at 8 MiB without allowing an oversized line to grow memory without bound. A disk-space preflight checks the selected data volume before import; the estimate is conservative for plain files and only a minimum reserve for compressed input, whose expansion ratio cannot be known from its compressed size.
 
 The Windows scripts set a project-local `.cargo-home` by default so downloaded Rust crate caches stay beside the project (for example on D:) rather than filling the Windows system drive. An explicitly preconfigured CARGO_HOME is respected.
+
+
+## Resource limits and benchmarks
+
+Settings provides a bounded importer profile: batch rows 1,000–20,000, queue depth 1–4 batches, free-disk reserve 256–8,192 MiB, and cooperative parser throttle 25–100%. The importer still uses exactly one parser and one SQLite writer; this avoids multiplying memory use on a 16 GiB laptop. The CPU control inserts short pauses every 1,000 parsed records and is an approximate duty control, not a hard Windows process affinity/quota.
+
+Run reproducible benchmarks from the project root using a dedicated folder on the target D: drive:
+
+- set SNAPSHOT_BENCH_DIR=D:\SnapshotBench
+- set SNAPSHOT_BENCH_ROWS=250000
+- cargo bench --locked --bench import_bench
+- cargo bench --locked --bench matching_bench
+- cargo bench --locked --bench system_load_bench
+
+Each benchmark prints one JSON measurement line. The system-load benchmark samples process peak RSS and CPU utilization while importing. Repeat runs on an idle laptop and report hardware, Windows power mode, filesystem and drive type; do not compare runs made with different settings.
