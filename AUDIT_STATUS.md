@@ -1,0 +1,73 @@
+# Snapshot 2.0 — implementation audit
+
+Audit date: 2026-12-03  
+Branch: `snapshot-2.0-hardening`
+
+This document distinguishes code that exists from code that has actually been verified. A GitHub commit is not proof of a successful Windows build.
+
+## Implemented in source
+
+- Rust desktop application using eframe/egui 0.38 API.
+- SQLite operational database with WAL, prepared batch inserts, indexes, source records, import error journal and per-source deduplication.
+- Exact matching through SQLite joins; CSV, JSONL and TXT exports stream rows to the output file.
+- Whitelisted discovery of the five configured filenames in `D:\baza`; discovery does not start imports.
+- GZIP signature probing and multi-member GZIP decompression.
+- Sample diagnostics for JSONL, CSV/TSV, HEX, TXT; BIN and BLF are reported as unverified.
+- JSONL/CSV address extraction is restricted to `address`, `legacy`, `legacy_uncompressed`, `nested_segwit`, `native_segwit`. Metadata, `value`, `local_id`, private-key and WIF fields are excluded from the address index.
+- Bitcoin address parsing delegates Base58Check, Bech32 and Bech32m validation to the `bitcoin` crate. Opaque 20-byte HEX values are namespaced as `opaque20:`.
+- TXT imports accept only P2PKH address prefixes and valid address checksums.
+- Unverified BIN imports are now rejected rather than treating arbitrary 20-byte chunks as meaningful records. BLF remains unsupported.
+- Import runs on a background thread; byte progress, record counters, read speed, read ETA and cooperative cancellation are present.
+- Oversized line input is bounded to 8 MiB for line-based TXT/HEX/JSONL readers.
+- Pre-import free-space check and configurable data directory are present. Default database and export paths use `D:\SnapshotData`.
+- Build script now preserves a build log, prints it before exit, pauses on success/failure, checks the MSVC host and attempts to initialize Visual Studio Build Tools.
+
+## Corrected after the user's Windows compiler report
+
+- Migrated the app implementation from removed `eframe::App::update` to `eframe::App::ui`.
+- Replaced removed `TopBottomPanel` and `SidePanel` calls with `egui::Panel`; central content uses the new Ui-based API.
+- Fixed iteration over rusqlite `MappedRows` in the match preview.
+- Fixed display formatting of `Address<NetworkUnchecked>` by converting it to the checked display type after parsing.
+- Added BIP173/BIP350 regression vectors and a test that unverified BIN imports are rejected.
+- Added handling for a disconnected/panicked import worker and made settings persistence errors visible.
+
+## Still incomplete or not verified
+
+### Import recovery and idempotency
+- Durable crash recovery/resume is **not implemented**. The current checkpoint table records a logical record number but the importer does not recover or replay an interrupted operation.
+- Cancellation and fatal import errors delete the partial source; this is rollback, not resume.
+- Re-importing the same file can create another source. There is no stable source fingerprint/idempotency key.
+- Free-space is checked before import only; there is no continuous disk-space guard during import.
+- CSV records do not yet have an explicit application-level maximum record/field size.
+- Invalid UTF-8, truncated GZIP, concatenated GZIP, empty input and large-file boundary cases need a complete regression suite.
+
+### Resource control and responsiveness
+- User-configurable RAM/CPU caps and worker count are not implemented.
+- The import parser is a single background worker with bounded batch size; there is no complete bounded multi-stage reader/parser/writer pipeline.
+- Matching and exports still execute from the UI thread and may block on very large result sets.
+- RAM/CPU, decompression, normalization and SQLite write rates are not separately measured.
+- ETA currently estimates physical input reading only, not total import completion.
+
+### Diagnostics and formats
+- Diagnostic confidence describes the sample only; it is not a certification of the full file.
+- Character-set profiling, record-length distributions, full-schema confirmation and file fingerprints are incomplete.
+- BLF is intentionally unsupported pending a real format specification.
+- BIN is intentionally unsupported pending a verified record structure.
+- Blockchair TSV is only accepted when an approved address header is present; no balance interpretation is implemented.
+
+### Results and operations
+- Safe per-record metadata such as `local_id` is not retained or shown in match results.
+- Operation lifecycle records (started/running/cancelled/failed/completed) are not fully implemented.
+- Match filters, multi-source comparison, result sorting and background export are incomplete.
+- Error logging exists, but complete operation audit logs and structured rejection reasons are not yet complete.
+
+### Build and release
+- `Cargo.lock` has not yet been committed to this branch; the build script generates it when absent.
+- The vendor/offline bundle is not generated until `prepare_offline.bat` is run on an internet-connected machine.
+- The updated code has **not yet been rebuilt or tested on the user's Windows machine**.
+- No verified EXE, portable ZIP, source ZIP, test report or SHA256 manifest has been produced for this corrected revision.
+- No target-laptop benchmark has been run.
+
+## Current release decision
+
+**Not release-ready.** The Windows build errors reported by the user have been addressed in source, but the next Windows build is required to reveal any additional compiler or test failures. Do not treat this branch as production-ready until the remaining items above are implemented and the Windows build/test/launch checks pass.
