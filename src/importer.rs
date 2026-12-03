@@ -3,13 +3,33 @@ use flate2::read::MultiGzDecoder;
 use sha2::{Digest, Sha256};
 use crossbeam_channel::{bounded, Sender};
 use std::thread;
+use std::sync::atomic::AtomicUsize;
+use std::time::Duration;
 use std::{fs::File, io::{BufRead, BufReader, Read}, path::Path, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}};
 
 use crate::{database::Database, model::ImportStats, normalize::{normalize_address, normalize_opaque20_hex, normalize_p2pkh}};
 
-const BATCH_SIZE: usize = 10_000;
-const QUEUE_BATCHES: usize = 2;
-const MIN_FREE_SPACE_BYTES: u64 = 256 * 1024 * 1024;
+static BATCH_SIZE: AtomicUsize = AtomicUsize::new(10_000);
+static QUEUE_BATCHES: AtomicUsize = AtomicUsize::new(2);
+static MIN_FREE_SPACE_BYTES: AtomicU64 = AtomicU64::new(256 * 1024 * 1024);
+static CPU_LIMIT_PERCENT: AtomicUsize = AtomicUsize::new(100);
+
+/// Apply bounded laptop resource limits before starting an import.
+pub fn set_resource_limits(batch_rows: usize, queue_batches: usize, reserve_mib: u64, cpu_percent: usize) {
+    BATCH_SIZE.store(batch_rows.clamp(1_000, 20_000), Ordering::Relaxed);
+    QUEUE_BATCHES.store(queue_batches.clamp(1, 4), Ordering::Relaxed);
+    MIN_FREE_SPACE_BYTES.store(reserve_mib.clamp(256, 8192) * 1024 * 1024, Ordering::Relaxed);
+    CPU_LIMIT_PERCENT.store(cpu_percent.clamp(25, 100), Ordering::Relaxed);
+}
+
+fn batch_size() -> usize { BATCH_SIZE.load(Ordering::Relaxed) }
+fn throttle_parser(record_no: u64) {
+    let percent = CPU_LIMIT_PERCENT.load(Ordering::Relaxed);
+    if percent < 100 && record_no % 1000 == 0 {
+        let pause_ms = (100 - percent) * 20 / percent.max(1);
+        thread::sleep(Duration::from_millis(pause_ms as u64));
+    }
+}
 const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DELIMITED_RECORD_BYTES: usize = 8 * 1024 * 1024;
 
@@ -76,7 +96,7 @@ pub fn import_file_with_progress(
     let mut stats = ImportStats { source_id, bytes_total, message: "Import running".into(), ..Default::default() };
     publish_progress(&stats, &progress, &byte_counter);
     let import_result = thread::scope(|scope| -> Result<()> {
-        let (tx, rx) = bounded::<DbMessage>(QUEUE_BATCHES);
+        let (tx, rx) = bounded::<DbMessage>(QUEUE_BATCHES.load(Ordering::Relaxed));
         let writer_progress = Arc::clone(&progress);
         let db_writer = &mut *db;
         let writer = scope.spawn(move || -> Result<(u64, u64)> {
@@ -91,7 +111,7 @@ pub fn import_file_with_progress(
                 let result = match message {
                     DbMessage::Batch(rows) => {
                         match db_writer.available_data_space() {
-                            Ok(free) if free >= MIN_FREE_SPACE_BYTES => {
+                            Ok(free) if free >= MIN_FREE_SPACE_BYTES.load(Ordering::Relaxed) => {
                                 db_writer.insert_batch(source_id, &rows).map(|(inserted, duplicates)| {
                                     inserted_total += inserted;
                                     duplicate_total += duplicates;
@@ -104,7 +124,7 @@ pub fn import_file_with_progress(
                             Ok(free) => Err(anyhow!(
                                 "continuous disk guard stopped import: only {} MiB remain; at least {} MiB required",
                                 free / 1024 / 1024,
-                                MIN_FREE_SPACE_BYTES / 1024 / 1024
+                                MIN_FREE_SPACE_BYTES.load(Ordering::Relaxed) / 1024 / 1024
                             )),
                             Err(error) => Err(error),
                         }
@@ -196,9 +216,9 @@ fn send_error(sender: &Sender<DbMessage>, record_no: u64, message: impl Into<Str
     sender.send(DbMessage::Error(record_no, message.into())).map_err(|_| anyhow!("SQLite writer stopped"))
 }
 fn push_row(sender:&Sender<DbMessage>, batch:&mut Vec<ImportRow>) -> Result<()> {
-    if batch.len() >= BATCH_SIZE {
+    if batch.len() >= batch_size() {
         sender.send(DbMessage::Batch(std::mem::take(batch))).map_err(|_| anyhow!("SQLite writer stopped"))?;
-        *batch = Vec::with_capacity(BATCH_SIZE);
+        *batch = Vec::with_capacity(batch_size());
     }
     Ok(())
 }
@@ -259,6 +279,9 @@ fn import_lines<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,fmt:Forma
         let Some(valid_line)=read_bounded_line(&mut reader,&mut line)? else {break};
         no+=1;
         if no % 4096 == 0 { publish_progress(stats,progress,bytes); }
+        throttle_parser(no);
+        throttle_parser(no);
+        throttle_parser(no);
         if !valid_line {
             stats.records_read += 1;
             stats.errors += 1;
