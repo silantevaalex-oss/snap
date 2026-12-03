@@ -77,6 +77,7 @@ finally {
 # Run the real packager against an isolated fixture. This catches PowerShell
 # parsing/runtime failures and validates the produced ZIP and SHA256 manifest
 # before the actual compilation is allowed to start.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 $packageRoot = Join-Path ([IO.Path]::GetTempPath()) ('snapshot-package-' + [guid]::NewGuid().ToString('N'))
 $packageDist = Join-Path $packageRoot 'dist'
 try {
