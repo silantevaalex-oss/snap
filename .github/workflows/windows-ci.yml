@@ -64,6 +64,20 @@ jobs:
       - name: Release build
         run: cargo build --locked --release
 
+      - name: Benchmark smoke tests
+        if: success()
+        shell: pwsh
+        env:
+          SNAPSHOT_BENCH_ROWS: 10000
+          SNAPSHOT_BENCH_DIR: ${{ runner.temp }}/snapshot-bench
+        run: |
+          cargo bench --locked --bench import_bench
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo bench --locked --bench matching_bench
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo bench --locked --bench system_load_bench
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Package CI executable
         if: success()
         shell: pwsh
