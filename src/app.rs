@@ -684,7 +684,7 @@ impl eframe::App for SnapshotApp{
                                 self.request_result_page();
                             }
                             ui.label(format!("Страница {} из {} · всего {} совпадений", self.result_page + 1, pages, total));
-                            if ui.add_enabled(self.result_page + 1 < pages && !busy, egui::Button::new("Далее →")).clicked() {
+                            if ui.add_enabled((self.result_page as u64) + 1 < pages && !busy, egui::Button::new("Далее →")).clicked() {
                                 self.result_page += 1;
                                 self.request_result_page();
                             }
