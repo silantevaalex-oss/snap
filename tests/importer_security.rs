@@ -100,3 +100,16 @@ fn cancelled_import_rolls_back_partial_source() {
     assert!(import_file_with_progress(&mut db,Path::new(&input),"cancel",progress,cancel).is_err());
     assert!(db.sources().unwrap().is_empty());
 }
+
+#[test]
+fn unverified_binary_format_is_rejected_without_creating_a_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("all.bin");
+    fs::write(&input, [0u8; 40]).unwrap();
+
+    let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+    let error = import_file(&mut db, Path::new(&input), "unverified-bin").unwrap_err();
+
+    assert!(error.to_string().contains("BIN format is not verified"));
+    assert!(db.sources().unwrap().is_empty());
+}
