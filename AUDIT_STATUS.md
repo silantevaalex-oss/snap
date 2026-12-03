@@ -30,6 +30,7 @@ This document distinguishes code that exists from code that has actually been ve
 - Fixed display formatting of `Address<NetworkUnchecked>` by converting it to the checked display type after parsing.
 - Added BIP173/BIP350 regression vectors and a test that unverified BIN imports are rejected.
 - Added handling for a disconnected/panicked import worker and made settings persistence errors visible.
+- Fixed the `E0382` Windows release-test compile failure in `SnapshotApp::new` by cloning `data_dir` into the struct before deriving the initial export path.
 
 ## Still incomplete or not verified
 
