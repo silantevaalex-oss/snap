@@ -113,3 +113,40 @@ fn unverified_binary_format_is_rejected_without_creating_a_source() {
     assert!(error.to_string().contains("BIN format is not verified"));
     assert!(db.sources().unwrap().is_empty());
 }
+
+#[test]
+fn csv_utf8_bom_does_not_hide_address_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("bom.csv");
+    fs::write(&input, "\u{feff}address,value\n1BoatSLRHtKNngkdXEeobR76b53LETtpyT,metadata\n").unwrap();
+    let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+    let stats = import_file(&mut db, Path::new(&input), "bom-csv").unwrap();
+    assert_eq!(stats.records_read, 1);
+    assert_eq!(stats.records_inserted, 1);
+}
+
+#[test]
+fn jsonl_utf8_bom_is_accepted_on_first_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("bom.jsonl");
+    fs::write(&input, "\u{feff}{\"address\":\"1BoatSLRHtKNngkdXEeobR76b53LETtpyT\"}\n").unwrap();
+    let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+    let stats = import_file(&mut db, Path::new(&input), "bom-jsonl").unwrap();
+    assert_eq!(stats.records_read, 1);
+    assert_eq!(stats.records_inserted, 1);
+}
+
+#[test]
+fn text_record_counters_include_invalid_and_oversized_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("addresses.txt");
+    let mut bytes = b"1BoatSLRHtKNngkdXEeobR76b53LETtpyT\ninvalid-address\n".to_vec();
+    bytes.push(0xff);
+    bytes.push(b'\n');
+    fs::write(&input, bytes).unwrap();
+    let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+    let stats = import_file(&mut db, Path::new(&input), "counter-fixture").unwrap();
+    assert_eq!(stats.records_read, 3);
+    assert_eq!(stats.records_inserted, 1);
+    assert_eq!(stats.errors, 2);
+}
