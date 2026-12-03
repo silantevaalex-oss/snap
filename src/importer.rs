@@ -197,6 +197,7 @@ fn import_lines<R:Read>(db:&mut Database,source:i64,reader:R,fmt:Format,stats:&m
             }
         };
         let value=s.trim();
+        let value=if no==1 { value.strip_prefix('\u{feff}').unwrap_or(value) } else { value };
         if value.is_empty(){continue}
         stats.records_read += 1;
         match fmt {
