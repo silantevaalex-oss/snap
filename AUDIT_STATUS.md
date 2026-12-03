@@ -150,3 +150,13 @@ Committed to the working branch after the user's Windows runtime report:
 - Durable replay/resume, source fingerprint/idempotency, continuous free-space guard, CPU/RAM caps, complete operation journal, full result filtering/sorting and safe metadata propagation remain open.
 - The visual UX redesign is not complete; the existing egui page structure still needs a coherent Windows-native workflow and a focused runtime usability pass.
 - Rust formatting, compile, unit/integration tests, Windows launch, minimize/restore interaction and large-file performance have not been run for these latest commits. Do not treat this branch as release-ready.
+
+
+## Дополнительные изменения после предыдущего аудита
+
+- Импортный worker теперь возвращает открытое SQLite-соединение в UI-поток по каналу результата; UI больше не выполняет повторное открытие БД после штатного завершения импорта.
+- Добавлена защита от повторной регистрации того же канонического пути входного файла как второго источника.
+- Добавлен unit-тест на отказ повторной регистрации одного пути.
+- Проверена статически передача результата импорта и владение соединением; реальная компиляция не выполнялась.
+- Остаточные блокирующие задачи: потоковый многоканальный pipeline, durable resume после перезапуска, fingerprint источника, полная resource governance, пагинация/фильтры результатов, финальная переработка UX, Cargo.lock/vendor bundle, полный benchmark и Windows smoke test.
+- Статус остаётся **UNVERIFIED** до успешной локальной Windows x64 сборки и выполнения тестов.
