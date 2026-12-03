@@ -77,6 +77,7 @@ pub fn import_file_with_progress(
     publish_progress(&stats, &progress, &byte_counter);
     let import_result = thread::scope(|scope| -> Result<()> {
         let (tx, rx) = bounded::<DbMessage>(QUEUE_BATCHES);
+        let writer_progress = Arc::clone(&progress);
         let writer = scope.spawn(move || -> Result<(u64, u64)> {
             let mut inserted_total = 0u64;
             let mut duplicate_total = 0u64;
@@ -93,6 +94,10 @@ pub fn import_file_with_progress(
                                 db.insert_batch(source_id, &rows).map(|(inserted, duplicates)| {
                                     inserted_total += inserted;
                                     duplicate_total += duplicates;
+                                    if let Ok(mut current) = writer_progress.lock() {
+                                        current.records_inserted += inserted;
+                                        current.duplicates += duplicates;
+                                    }
                                 })
                             }
                             Ok(free) => Err(anyhow!(
@@ -126,8 +131,6 @@ pub fn import_file_with_progress(
         // byte zero; SQLite uniqueness makes already committed rows idempotent.
         db.set_source_status(source_id, "paused")?;
         stats.bytes_read=byte_counter.load(Ordering::Relaxed);
-        stats.records_inserted=0;
-        stats.duplicates=0;
         stats.finished=true;
         stats.message=format!("Import stopped: {error}");
         publish_progress(&stats,&progress,&byte_counter);
@@ -176,7 +179,11 @@ impl<R: Read> Read for CountingReader<R> {
 fn publish_progress(stats:&ImportStats, progress:&Arc<Mutex<ImportStats>>, bytes:&Arc<AtomicU64>) {
     let mut snapshot=stats.clone();
     snapshot.bytes_read=bytes.load(Ordering::Relaxed);
-    if let Ok(mut current)=progress.lock(){*current=snapshot;}
+    if let Ok(mut current)=progress.lock(){
+        snapshot.records_inserted=current.records_inserted;
+        snapshot.duplicates=current.duplicates;
+        *current=snapshot;
+    }
 }
 
 #[derive(Clone, Copy)]
