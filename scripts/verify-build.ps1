@@ -19,7 +19,8 @@ $c = [IO.File]::ReadAllText($cargo)
 if ($b -notmatch '(?i)build-live\.ps1') { throw 'build.bat does not use the live-output runner' }
 if ($b -notmatch '(?i)goto\s+build') { throw 'build.bat worker entry point is missing' }
 if ($b -notmatch '(?i)Cargo\.lock') { throw 'Cargo.lock handling is missing' }
-if ($b -notmatch '(?i)cargo\s+fmt') { throw 'Formatting step is missing' }
+if ($b -notmatch '(?i)cargo\s+fmt\s+--all\s*\r?\n' -or $b -notmatch '(?i)cargo\s+fmt\s+--all\s+--\s+--check') { throw 'Build must auto-format sources and then verify formatting' }
+if ($o -notmatch '(?i)cargo\s+fmt\s+--all\s*\r?\n' -or $o -notmatch '(?i)cargo\s+fmt\s+--all\s+--\s+--check') { throw 'Offline preparation must auto-format sources and then verify formatting' }
 if ($b -notmatch '(?i)cargo\s+test\s+--release\s+--locked') { throw 'Locked release test step is missing' }
 if ($b -notmatch '(?i)cargo\s+build\s+--release\s+--locked') { throw 'Locked release build step is missing' }
 if ($b -match '(?i)type\s+"%BUILD_LOG%"') { throw 'Build log is replayed after already being streamed live' }
