@@ -60,13 +60,12 @@ test result is claimed until the script has actually completed on Windows.
 
 ## First launch
 
-Choose a data folder on D: (recommended: `D:\\SnapshotData`). Choose an input file
-and import it. For comparisons, import each dataset as a separate source, then use
+Choose a data folder on D: (recommended: `D:\\SnapshotData`). Choose an input file, run the asynchronous format inspection, review its report, and explicitly confirm the import. For comparisons, import each dataset as a separate source, then use
 the Matching page to compare two source IDs.
 
 ## Remaining engineering work
 
-The current source is an in-progress implementation, not a production-verified release. The Import page discovers only the five approved filenames in `D:\\baza`, verifies the GZIP signature and never imports automatically. Before every import, the inspector samples up to 8 MiB, reports candidate format, extension-selected CSV/TSV delimiter, headers and valid-address/opaque20/error counts. The sample is evidence, not full-file certification. TXT accepts checksum-valid P2PKH; HEX lines are namespaced as opaque20; BIN and BLF remain blocked. Blockchair TSV is accepted only when an approved address header and valid address samples are present; numeric balances are not interpreted. GZIP header probing preserves the full stream. Unknown extensions and delimited files without approved address columns are rejected. Fatal errors and user cancellation roll back the incomplete source. Progress snapshots are shown in Monitoring, matching previews up to 50 values, and results export as CSV/JSONL/TXT.
+The current source is an in-progress implementation, not a production-verified release. The Import page discovers only the five approved filenames in `D:\\baza`, verifies the GZIP signature and never imports automatically. Before every import, the inspector samples up to 8 MiB, reports candidate format, extension-selected CSV/TSV delimiter, headers and valid-address/opaque20/error counts. The sample is evidence, not full-file certification. TXT accepts checksum-valid P2PKH; HEX lines are namespaced as opaque20; BIN and BLF remain blocked. Blockchair TSV is accepted only when an approved address header and valid address samples are present; numeric balances are not interpreted. GZIP header probing preserves the full stream. Unknown extensions and delimited files without approved address columns are rejected. Fatal errors and user cancellation roll back the incomplete source. Progress snapshots are shown in Monitoring, matching previews up to 100 values, and results export as CSV/JSONL/TXT.
 
 Durable resume after interruption, safe checkpoint/offset recovery (including GZIP replay), continuous free-disk monitoring during import, configurable resource limits, full benchmark coverage, complete offline dependency packaging and Windows release verification remain outstanding. The offline preparation script is provided, but the vendor bundle and Cargo.lock are generated on a Windows machine with Rust. Performance must be measured on the target D: drive before throughput claims are made.
 
@@ -82,7 +81,7 @@ The complete product, architecture, import-safety, performance, recovery, testin
 
 The Import page inspects a bounded 8 MiB sample before every import. It reports detected candidate format, GZIP signature, UTF-8 validity, CSV/TSV delimiter and headers, and sample counts for valid addresses, opaque20 values and invalid rows. This is sample-based diagnostics, not a full-file certification; opaque BIN and BLF remain blocked.
 
-Within each source, exact duplicate normalized values are deduplicated by a unique SQLite index. Existing duplicate rows are collapsed during database open and source counters are recalculated. The Matching page shows up to 50 exact matches. Results can be streamed to CSV, JSONL or TXT. Exports refuse to overwrite existing files or registered input datasets; incomplete exports are removed on write errors. The Journal page can display the latest 500 import errors.
+Within each source, exact duplicate normalized values are deduplicated by a unique SQLite index. Existing duplicate rows are collapsed during database open and source counters are recalculated. The redesigned desktop workspace provides source selectors and a preview of up to 100 exact matches. Results can be streamed to CSV, JSONL or TXT. Exports refuse to overwrite existing files or registered input datasets; incomplete exports are removed on write errors. The Journal page can display the latest 500 import errors.
 
 ## Windows build
 
