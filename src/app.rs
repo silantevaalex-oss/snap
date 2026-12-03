@@ -185,7 +185,6 @@ impl SnapshotApp{
         // Full sample inspection is intentionally performed by the worker below.
         // A multi-megabyte GZIP sample must never stall window event processing.
         let Some(db)=self.db.take() else {self.status="База данных недоступна".into();return};
-        let db_path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
         let input_size=std::fs::metadata(&path).map(|m|m.len()).unwrap_or(0);
         let compressed=path.file_name().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase().ends_with(".gz");
         let required=if compressed {1024u64*1024*1024} else {input_size.saturating_mul(3).saturating_add(512u64*1024*1024)};
@@ -207,15 +206,9 @@ impl SnapshotApp{
         let cancel=Arc::clone(&self.import_cancel);
         self.status="Импорт выполняется в фоновом потоке".into();
         thread::spawn(move||{
-            drop(db);
-            let database = match Database::open(&db_path) {
-                Ok(database) => database,
-                Err(error) => {
-                    let _ = tx.send(Err(error.to_string()));
-                    return;
-                }
-            };
-            let mut database = database;
+            // Move the already-open connection into the worker. Reopening the
+            // same database here added latency and another failure point.
+            let mut database = db;
             let result = (|| -> anyhow::Result<(ImportStats,String)> {
                 let diagnostic = diagnostics::inspect_file(&path)?;
                 let format_supported = diagnostic.valid_address_samples > 0
