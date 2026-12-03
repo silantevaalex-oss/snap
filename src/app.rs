@@ -568,7 +568,10 @@ impl eframe::App for SnapshotApp{
                             let pair = self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
                             let valid = pair.map(|(a,b)| a != b).unwrap_or(false) && sources.len() > 1;
                             if ui.add_enabled(valid && !busy, egui::Button::new("Найти совпадения")).clicked() {
-                                let (left,right) = pair.unwrap();
+                                let Some((left,right)) = pair.filter(|(left,right)| left != right) else {
+                                    self.status = "Выберите два разных источника".into();
+                                    return;
+                                };
                                 let path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
                                 let (tx,rx) = bounded(1);
                                 self.match_rx = Some(rx); self.match_count = None; self.match_preview.clear();
