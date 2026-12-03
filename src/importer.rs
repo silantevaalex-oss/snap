@@ -77,16 +77,22 @@ pub fn import_file_with_progress(
         let writer = scope.spawn(move || -> Result<(u64, u64)> {
             let mut inserted_total = 0u64;
             let mut duplicate_total = 0u64;
+            let mut write_error = None;
+            // Drain the bounded queue even after a database error. Returning
+            // early would disconnect the receiver and could strand the parser
+            // while it is blocked on a full bounded channel.
             while let Ok(message) = rx.recv() {
-                match message {
-                    DbMessage::Batch(rows) => {
-                        let (inserted, duplicates) = db.insert_batch(source_id, &rows)?;
+                if write_error.is_some() { continue; }
+                let result = match message {
+                    DbMessage::Batch(rows) => db.insert_batch(source_id, &rows).map(|(inserted, duplicates)| {
                         inserted_total += inserted;
                         duplicate_total += duplicates;
-                    }
-                    DbMessage::Error(record_no, message) => db.add_error(source_id, record_no, &message)?,
-                }
+                    }),
+                    DbMessage::Error(record_no, message) => db.add_error(source_id, record_no, &message),
+                };
+                if let Err(error) = result { write_error = Some(error); }
             }
+            if let Some(error) = write_error { return Err(error); }
             Ok((inserted_total, duplicate_total))
         });
         let parsed = match format {
