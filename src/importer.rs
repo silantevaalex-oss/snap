@@ -256,7 +256,7 @@ fn import_jsonl<R:Read>(db:&mut Database,source:i64,reader:R,stats:&mut ImportSt
     Ok(())
 }
 fn import_delimited<R:Read>(db:&mut Database,source:i64,reader:R,delimiter:u8,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
-    let mut rdr=csv::ReaderBuilder::new().delimiter(delimiter).flexible(true).from_reader(reader);
+    let mut rdr=csv::ReaderBuilder::new().delimiter(delimiter).from_reader(reader);
     let headers=rdr.headers()?.clone();
     let indexes:Vec<(usize,String)>=headers.iter().enumerate()
         .filter(|(_,h)|ADDRESS_FIELDS.contains(&h.trim_start_matches('\u{feff}').trim().to_ascii_lowercase().as_str()))
