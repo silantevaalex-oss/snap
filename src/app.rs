@@ -38,6 +38,7 @@ pub struct SnapshotApp{
     diagnostic_report:String,
     match_preview:Vec<MatchRow>,
     result_query:String,
+    result_field_filter:String,
     result_page:usize,
     result_descending:bool,
     journal_entries:Vec<String>,
@@ -70,7 +71,7 @@ impl SnapshotApp{
             status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,result_page_rx:None,export_rx:None,
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
-            diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_page:0,result_descending:false,journal_entries:vec![],
+            diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_entries:vec![],
             import_cancel:Arc::new(AtomicBool::new(false)),import_started:None,
             resource_settings,resource_settings_status:"Параметры по умолчанию".into()
         }
@@ -126,6 +127,7 @@ impl SnapshotApp{
         if left == right { return; }
         let path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
         let query = self.result_query.clone();
+        let field_filter = self.result_field_filter.clone();
         let descending = self.result_descending;
         let offset = self.result_page.saturating_mul(100);
         let (tx,rx) = bounded(1);
@@ -134,7 +136,7 @@ impl SnapshotApp{
         thread::spawn(move || {
             let result = (|| -> anyhow::Result<(u64,Vec<MatchRow>)> {
                 let db = Database::open(&path)?;
-                matching::page_matches(&db.conn,left,right,&query,descending,100,offset)
+                matching::page_matches(&db.conn,left,right,&query,&field_filter,descending,100,offset)
             })().map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
@@ -673,7 +675,15 @@ impl eframe::App for SnapshotApp{
                             ui.add(egui::TextEdit::singleline(&mut self.result_query)
                                 .hint_text("Фильтр по адресу")
                                 .desired_width(300.0));
-                            if ui.add_enabled(self.match_count.is_some() && !busy, egui::Button::new("Найти")).clicked() {
+                            egui::ComboBox::from_id_salt("result_field_filter")
+                                .selected_text(if self.result_field_filter.is_empty() { "Все типы адресов" } else { &self.result_field_filter })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.result_field_filter,String::new(),"Все типы адресов");
+                                    for field in ["address","legacy","legacy_uncompressed","nested_segwit","native_segwit","text","opaque20_hex"] {
+                                        ui.selectable_value(&mut self.result_field_filter,field.to_string(),field);
+                                    }
+                                });
+                            if ui.add_enabled(self.match_count.is_some() && !busy, egui::Button::new("Применить")).clicked() {
                                 self.result_page = 0;
                                 self.request_result_page();
                             }
@@ -702,7 +712,18 @@ impl eframe::App for SnapshotApp{
                                 ui.label("Нет строк на этой странице. Проверьте фильтр или запустите сопоставление.");
                             } else {
                                 egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                                    for row in &self.match_preview { ui.monospace(&row.value); }
+                                    for row in &self.match_preview {
+                                        ui.monospace(&row.value);
+                                        ui.label(egui::RichText::new(format!(
+                                            "Источник #{} · {} · запись {}  ↔  источник #{} · {} · запись {}",
+                                            row.left_source,row.left_field,row.left_record_no,
+                                            row.right_source,row.right_field,row.right_record_no
+                                        )).small().color(egui::Color32::from_gray(150)));
+                                        if row.left_raw != row.value || row.right_raw != row.value {
+                                            ui.label(egui::RichText::new(format!("Исходные значения: {}  |  {}",row.left_raw,row.right_raw)).small().color(egui::Color32::from_gray(125)));
+                                        }
+                                        ui.add_space(4.0);
+                                    }
                                 });
                             }
                         });
