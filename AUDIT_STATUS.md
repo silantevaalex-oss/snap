@@ -82,4 +82,5 @@ This document distinguishes code that exists from code that has actually been ve
 - Hardened `prepare_offline.bat`: checks tool availability, lockfile creation, vendor directory/config creation, and validates dependency resolution with `cargo metadata --locked --offline`.
 - Static contract checks against the committed scripts: **PASS** (10 assertions).
 - Runtime PowerShell regression test and Rust build/tests: **NOT RUN in this environment**; PowerShell, Cargo and rustc are unavailable here. The verifier is wired into the Windows build and will execute before compilation.
+- Follow-up fix after Windows PowerShell 5.1 report: native stderr is now normalized to plain text and treated as ordinary build output (`$ErrorActionPreference = 'Continue'`), so Cargo progress on stderr does not abort dependency resolution. The preflight regression test now covers both stdout and stderr plus preservation of a non-zero child exit code. This fix is committed, but its runtime test still requires Windows PowerShell.
 - No claim is made that a Windows release build has passed.
