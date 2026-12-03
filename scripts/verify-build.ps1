@@ -18,7 +18,9 @@ $o = [IO.File]::ReadAllText($offline)
 $c = [IO.File]::ReadAllText($cargo)
 if ($b -notmatch '(?i)build-live\.ps1') { throw 'build.bat does not use the live-output runner' }
 if ($b -notmatch '(?i)goto\s+build') { throw 'build.bat worker entry point is missing' }
-if ($b -notmatch '(?i)Cargo\.lock') { throw 'Cargo.lock handling is missing' }
+if ($b -notmatch '(?i)cargo\s+metadata\s+--locked') { throw 'Build must validate Cargo.lock against Cargo.toml before compilation' }
+if ($b -notmatch '(?i)cargo\s+generate-lockfile(?:\s+--offline)?') { throw 'Build must repair a missing or stale Cargo.lock before locked compilation' }
+if ($b -notmatch '(?i)cargo\s+test\s+--release\s+--locked') { throw 'Locked release test step is missing' }
 if ($b -notmatch '(?i)cargo\s+fmt\s+--all\s*\r?\n' -or $b -notmatch '(?i)cargo\s+fmt\s+--all\s+--\s+--check') { throw 'Build must auto-format sources and then verify formatting' }
 if ($o -notmatch '(?i)cargo\s+fmt\s+--all\s*\r?\n' -or $o -notmatch '(?i)cargo\s+fmt\s+--all\s+--\s+--check') { throw 'Offline preparation must auto-format sources and then verify formatting' }
 if ($b -notmatch '(?i)cargo\s+test\s+--release\s+--locked') { throw 'Locked release test step is missing' }
