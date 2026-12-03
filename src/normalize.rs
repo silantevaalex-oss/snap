@@ -8,7 +8,7 @@ pub fn normalize_address(input: &str) -> Option<String> {
         return None;
     }
     let parsed = bitcoin::Address::<bitcoin::address::NetworkUnchecked>::from_str(trimmed).ok()?;
-    Some(parsed.to_string())
+    Some(parsed.assume_checked().to_string())
 }
 
 /// Validate a Base58Check P2PKH address (mainnet or test-family version).
