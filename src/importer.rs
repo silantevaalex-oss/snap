@@ -207,7 +207,7 @@ mod address_field_tests {
         let path = dir.path().join("test.sqlite");
         let mut db = Database::open(&path).unwrap();
         let source = db.create_source("fixture", "memory").unwrap();
-        let input = b"address,value,wif\n1BoatSLRHtKNngkdXEeobR76b53LETtpyT,999,L1abc\\n";
+        let input = b"address,value,wif\n1BoatSLRHtKNngkdXEeobR76b53LETtpyT,999,L1abc\n";
         let mut stats = ImportStats::default();
         import_delimited(&mut db, source, Cursor::new(input), b',', &mut stats).unwrap();
 
