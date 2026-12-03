@@ -55,3 +55,16 @@
 - Disabled unverified BIN imports; added Bech32/Bech32m regression vectors.
 - Added sample confidence/truncation diagnostics, worker-disconnect handling, and persistent build logs with a terminal pause.
 - Added `AUDIT_STATUS.md`; crash-resume, full resource governance, benchmarks and Windows verification remain outstanding.
+
+## Full source audit corrections
+
+- Made pre-import diagnostics mandatory; direct import can no longer bypass file-format/sample validation.
+- Aligned CSV/TSV diagnostics with the actual filename delimiter rule, recognized UTF-8 BOM headers/JSONL, rejected false `.gz` signatures and stopped classifying incomplete trailing sample lines.
+- Increased the bounded diagnostic sample to 8 MiB to match the line-reader limit.
+- Made TXT/HEX/JSONL record counters include malformed and oversized non-empty records; invalid UTF-8 text lines are recorded and skipped.
+- Added regression fixtures for CSV/JSONL BOM, invalid UTF-8 counters, invalid GZIP signatures and TSV delimiter handling.
+- Removed redundant SQLite indexes, made the deduplication migration transactional and checked u64-to-SQLite integer conversions.
+- Removed redundant DISTINCT work from exact matching queries, relying on the per-source unique index.
+- Validated source IDs and export paths before matching/export; export parent directories are created when needed.
+- Unified live output/logging for offline preparation and made offline preparation run locked release tests and a locked release build.
+- Added an executable regression test for the actual PowerShell live runner and removed the duplicate post-build log replay.
