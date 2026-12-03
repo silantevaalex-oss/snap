@@ -28,7 +28,7 @@ pub struct SnapshotApp{
     status:String,
     startup_rx:Option<Receiver<Result<(Database,Vec<DiscoveredFile>),String>>>,
     import_rx:Option<Receiver<Result<(Result<(ImportStats,String),String>,Database),String>>>,
-    diagnostic_rx:Option<Receiver<Result<(String,bool),String>>>,
+    diagnostic_rx:Option<Receiver<Result<(String,bool,String),String>>>,
     diagnostic_passed:bool,
     match_rx:Option<Receiver<Result<(u64,Vec<MatchRow>),String>>>,
     export_rx:Option<Receiver<Result<String,String>>>,
@@ -196,6 +196,7 @@ impl SnapshotApp{
         let (tx, rx) = bounded(1);
         self.diagnostic_rx = Some(rx);
         self.status = "Проверка структуры и выборки файла…".into();
+        let inspected_path = path.display().to_string();
         thread::spawn(move || {
             let result = diagnostics::inspect_file(&path).map(|d| {
                 let supported = d.valid_address_samples > 0
@@ -208,7 +209,7 @@ impl SnapshotApp{
                     d.delimiter, d.headers.join(", "), d.sample_rows, d.valid_address_samples,
                     d.opaque20_samples, d.invalid_samples, d.notes.join("; ")
                 );
-                (report, supported)
+                (report, supported, inspected_path)
             }).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
@@ -303,12 +304,17 @@ impl eframe::App for SnapshotApp{
         }
         let diagnostic_poll = self.diagnostic_rx.as_ref().map(|rx| rx.try_recv());
         match diagnostic_poll {
-            Some(Ok(Ok((report, supported)))) => {
+            Some(Ok(Ok((report, supported, inspected_path)))) => {
+                let current_path = std::fs::canonicalize(self.file_path.trim())
+                    .map(|path| path.display().to_string()).unwrap_or_default();
+                let same_file = current_path == inspected_path;
                 self.diagnostic_report = report;
-                self.diagnostic_passed = supported;
+                self.diagnostic_passed = supported && same_file;
                 self.diagnostic_rx = None;
-                self.status = if supported {
+                self.status = if self.diagnostic_passed {
                     "Проверка пройдена. Просмотрите отчёт и подтвердите импорт.".into()
+                } else if !same_file {
+                    "Путь к файлу изменился во время проверки. Запустите диагностику повторно.".into()
                 } else {
                     "Формат или адресные поля не подтверждены; импорт заблокирован.".into()
                 };
