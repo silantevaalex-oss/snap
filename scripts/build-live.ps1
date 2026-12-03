@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$BatchPath,
-    [Parameter(Mandatory = $true)][string]$LogPath
+    [Parameter(Mandatory = $true)][string]$LogPath,
+    [string]$WorkerArgument = '--build'
 )
 
 # Windows PowerShell 5.1 represents native stderr lines as ErrorRecords.
@@ -8,7 +9,10 @@ param(
 $ErrorActionPreference = 'Continue'
 $BatchPath = [IO.Path]::GetFullPath($BatchPath)
 $LogPath = [IO.Path]::GetFullPath($LogPath)
-$command = 'call "{0}" --build' -f $BatchPath
+if ($WorkerArgument -notin @('--build', '--prepare')) {
+    throw "Unsupported worker argument: $WorkerArgument"
+}
+$command = 'call "{0}" {1}' -f $BatchPath, $WorkerArgument
 
 try {
     & $env:ComSpec /d /s /c $command 2>&1 |
