@@ -141,14 +141,17 @@ impl Database {
                 let (id, existing_path, existing_hash, status) = row?;
                 let same_path = normalized_path_key(Path::new(&existing_path)) == candidate_key;
                 let same_content = fingerprint.is_some() && existing_hash.as_deref() == fingerprint;
-                if same_path || same_content {
+                if same_path {
                     if same_content && status != "completed" {
-                        // Replaying the source from byte zero is safe for plain
-                        // and GZIP inputs: committed rows are ignored by the
-                        // unique source/value index, and error rows are unique.
+                        // Replaying the same source from byte zero is safe for
+                        // plain and GZIP inputs: committed rows are ignored by
+                        // the unique source/value index, and errors are unique.
                         return Ok(id);
                     }
-                    anyhow::bail!("этот файл или его содержимое уже зарегистрировано как завершённый источник");
+                    anyhow::bail!("этот путь уже зарегистрирован; для изменения набора удалите прежний источник");
+                }
+                if same_content {
+                    anyhow::bail!("файл с идентичным содержимым уже зарегистрирован под другим путём");
                 }
             }
         }
