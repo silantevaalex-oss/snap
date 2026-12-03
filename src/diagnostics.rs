@@ -12,6 +12,7 @@ pub struct FileDiagnostic {
     pub detected_format: String,
     pub confidence: String,
     pub sample_truncated: bool,
+    pub utf8_valid: bool,
     pub delimiter: String,
     pub headers: Vec<String>,
     pub sample_rows: usize,
@@ -43,6 +44,7 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
             sample.clear();
         }
     }
+    let utf8_valid = std::str::from_utf8(&sample).is_ok();
     let text = String::from_utf8_lossy(&sample);
     let lower = file_name.strip_suffix(".gz").unwrap_or(&file_name).to_owned();
     let mut result = FileDiagnostic {
@@ -52,9 +54,11 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
         detected_format: "Не определён".into(),
         confidence: "Низкая".into(),
         sample_truncated: truncated,
+        utf8_valid,
         ..Default::default()
     };
     if truncated { result.notes.push("Проба ограничена 8 MiB; статистика относится только к образцу".into()); }
+    if !utf8_valid { result.notes.push("В образце обнаружены некорректные UTF-8 байты; текстовая статистика может быть неполной".into()); }
     if gzip { result.notes.push("GZIP-сигнатура подтверждена; проверена только начальная часть потока".into()); }
     if lower.ends_with(".jsonl") || lower.ends_with(".ndjson") {
         result.detected_format = "JSONL-кандидат".into();
