@@ -61,6 +61,11 @@ impl SnapshotApp{
             Ok(db) => {
                 self.db=Some(db);
                 self.data_dir=path.display().to_string();
+                self.left_id.clear();
+                self.right_id.clear();
+                self.match_count=None;
+                self.match_preview.clear();
+                self.journal_entries.clear();
                 self.export_path=PathBuf::from(&self.data_dir).join("matches.csv").display().to_string();
                 let settings_result = std::env::current_exe()
                     .ok()
