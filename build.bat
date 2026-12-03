@@ -96,18 +96,18 @@ cargo fmt --all -- --check
 if errorlevel 1 exit /b 1
 
 echo [2/4] Release tests...
-cargo test --release %CARGO_MODE%
+cargo test --release --locked %CARGO_MODE%
 if errorlevel 1 exit /b 1
 
 (
   echo Snapshot 2.0 - Test Report
   echo Date: %DATE% %TIME%
-  echo Command: cargo test --release %CARGO_MODE%
+  echo Command: cargo test --release --locked %CARGO_MODE%
   echo Result: PASS - build script continued only after a zero exit code.
 ) > "dist\TEST_REPORT.txt"
 
 echo [3/4] Release build...
-cargo build --release %CARGO_MODE%
+cargo build --release --locked %CARGO_MODE%
 if errorlevel 1 exit /b 1
 
 if not exist "target\release\snapshot.exe" (
