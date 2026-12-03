@@ -191,6 +191,24 @@ mod result_page_tests {
     use crate::database::Database;
 
     #[test]
+    fn result_field_filter_preserves_source_record_metadata() {
+        let dir=tempfile::tempdir().unwrap();
+        let mut db=Database::open(&dir.path().join("metadata.sqlite")).unwrap();
+        let left=db.create_source("left",dir.path().join("left.txt").to_str().unwrap()).unwrap();
+        let right=db.create_source("right",dir.path().join("right.txt").to_str().unwrap()).unwrap();
+        let value="0000000000000000000000000000000000000001".to_string();
+        db.insert_batch(left,&[(value.clone(),value.clone(),42,"legacy".into())]).unwrap();
+        db.insert_batch(right,&[(value.clone(),value.clone(),77,"native_segwit".into())]).unwrap();
+        let (count,rows)=page_matches(&db.conn,left,right,"","legacy",false,10,0).unwrap();
+        assert_eq!(count,1);
+        assert_eq!(rows[0].left_field,"legacy");
+        assert_eq!(rows[0].right_field,"native_segwit");
+        assert_eq!(rows[0].left_record_no,42);
+        assert_eq!(rows[0].right_record_no,77);
+        assert_eq!(rows[0].left_raw,value);
+    }
+
+    #[test]
     fn result_pages_filter_sort_and_limit_exact_matches() {
         let dir = tempfile::tempdir().unwrap();
         let mut db = Database::open(&dir.path().join("results.sqlite")).unwrap();
