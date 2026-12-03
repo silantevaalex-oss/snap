@@ -150,3 +150,18 @@ fn text_record_counters_include_invalid_rows() {
     assert_eq!(stats.records_inserted, 1);
     assert_eq!(stats.errors, 2);
 }
+
+#[test]
+fn delimited_rows_with_inconsistent_column_counts_are_logged() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("uneven.csv");
+    fs::write(
+        &input,
+        "address,value\n1BoatSLRHtKNngkdXEeobR76b53LETtpyT,metadata\n1BitcoinEaterAddressDontSendf59kuE\n",
+    ).unwrap();
+    let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+    let stats = import_file(&mut db, Path::new(&input), "uneven-csv").unwrap();
+    assert_eq!(stats.records_read, 2);
+    assert_eq!(stats.records_inserted, 1);
+    assert_eq!(stats.errors, 1);
+}
