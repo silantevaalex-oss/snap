@@ -61,6 +61,7 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
         result.detected_format = "JSONL-кандидат".into();
         for line in text.lines().filter(|l| !l.trim().is_empty()).take(200) {
             result.sample_rows += 1;
+            let line = line.strip_prefix('\u{feff}').unwrap_or(line);
             match serde_json::from_str::<serde_json::Value>(line) {
                 Ok(v) => {
                     let mut found = false;
@@ -99,14 +100,17 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
                 .filter(|(_,h)| ["address","legacy","legacy_uncompressed","nested_segwit","native_segwit"].contains(&h.trim_start_matches('\u{feff}').trim().to_ascii_lowercase().as_str()))
                 .map(|(i,_)|i).collect();
             for row in csv.records().take(200) {
-                if let Ok(row) = row {
-                    result.sample_rows += 1;
-                    for idx in &indexes {
-                        if let Some(value) = row.get(*idx) {
-                            if crate::normalize::normalize_address(value).is_some() { result.valid_address_samples += 1; }
-                            else if !value.trim().is_empty() { result.invalid_samples += 1; }
+                result.sample_rows += 1;
+                match row {
+                    Ok(row) => {
+                        for idx in &indexes {
+                            if let Some(value) = row.get(*idx) {
+                                if crate::normalize::normalize_address(value).is_some() { result.valid_address_samples += 1; }
+                                else if !value.trim().is_empty() { result.invalid_samples += 1; }
+                            }
                         }
                     }
+                    Err(_) => result.invalid_samples += 1,
                 }
             }
         }
