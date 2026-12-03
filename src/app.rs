@@ -79,7 +79,7 @@ impl SnapshotApp{
         }
     }
     fn change_data_dir(&mut self, path: PathBuf) {
-        if self.import_rx.is_some() { self.status="Нельзя менять каталог во время импорта".into(); return; }
+        if self.import_rx.is_some() || self.match_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() { self.status="Нельзя менять каталог во время активной операции".into(); return; }
         if let Err(e)=std::fs::create_dir_all(&path) { self.status=format!("Не удалось создать каталог: {e}"); return; }
         match Database::open(&path.join("snapshot.sqlite")) {
             Ok(db) => {
@@ -109,8 +109,8 @@ impl SnapshotApp{
         }
     }
     fn export_matches_with(&mut self, format: &str) {
-        if self.export_rx.is_some() {
-            self.status="Экспорт уже выполняется".into();
+        if self.export_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() {
+            self.status="Дождитесь завершения текущей операции перед экспортом".into();
             return;
         }
         let parsed=self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
@@ -157,6 +157,10 @@ impl SnapshotApp{
         });
     }
     fn start_import(&mut self){
+        if self.match_rx.is_some() || self.export_rx.is_some() {
+            self.status="Дождитесь завершения сопоставления или экспорта".into();
+            return;
+        }
         let path=PathBuf::from(self.file_path.trim());
         if !path.is_file(){
             self.status="Выберите существующий файл".into();
@@ -387,7 +391,7 @@ impl eframe::App for SnapshotApp{
                     ui.heading("Точное сопоставление");
                     ui.label("Введите ID двух источников из списка ниже.");
                     ui.horizontal(|ui|{ui.label("Источник A");ui.text_edit_singleline(&mut self.left_id);ui.label("Источник B");ui.text_edit_singleline(&mut self.right_id);});
-                    if ui.button("Найти точные совпадения").clicked() && self.match_rx.is_none(){
+                    if ui.button("Найти точные совпадения").clicked() && self.match_rx.is_none() && self.import_rx.is_none() && self.export_rx.is_none(){
                         let parsed=self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
                         if let Some((left,right))=parsed.filter(|(left,right)|left!=right) {
                             let db_path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
