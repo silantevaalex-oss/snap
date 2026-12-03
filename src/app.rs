@@ -43,7 +43,7 @@ impl SnapshotApp{
         let db_path=PathBuf::from(&data_dir).join("snapshot.sqlite");
         let (db,status)=match Database::open(&db_path){Ok(d)=>(Some(d),"База данных готова".into()),Err(e)=>(None,format!("Ошибка БД: {e}"))};
         let discovered_files=discover_known_sources(std::path::Path::new("D:\\baza")).unwrap_or_default();
-        let mut app=Self{page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),db,sources:vec![],discovered_files,
+        let mut app=Self{page:Page::Overview,data_dir:data_dir.clone(),file_path:String::new(),source_name:String::new(),db,sources:vec![],discovered_files,
             left_id:String::new(),right_id:String::new(),match_count:None,status,import_rx:None,
             import_stats:Arc::new(Mutex::new(ImportStats::default())),export_path:PathBuf::from(&data_dir).join("matches.csv").display().to_string(),diagnostic_report:String::new(),match_preview:vec![],journal_entries:vec![],import_cancel:Arc::new(AtomicBool::new(false)),import_started:None};
         app.refresh_sources(); app
