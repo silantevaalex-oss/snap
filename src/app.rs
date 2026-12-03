@@ -1,6 +1,6 @@
 use eframe::egui;
 use std::{path::PathBuf, sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}}, thread, time::Instant};
-use crossbeam_channel::{bounded,Receiver};
+use crossbeam_channel::{bounded,Receiver,TryRecvError};
 
 use crate::{database::Database, discovery::{discover_known_sources, DiscoveredFile}, importer, matching, diagnostics, model::{ImportStats,SourceInfo,MatchRow}};
 
@@ -128,17 +128,39 @@ impl SnapshotApp{
 impl eframe::App for SnapshotApp{
     fn ui(&mut self,ui:&mut egui::Ui,_frame:&mut eframe::Frame){
         let ctx = ui.ctx().clone();
-        if let Some(rx)=&self.import_rx{
-            if let Ok(result)=rx.try_recv(){
-                self.status=match result{
-                    Ok(s)=>format!("Импорт завершён: прочитано {}, добавлено {}, дубликатов {}, ошибок {}",s.records_read,s.records_inserted,s.duplicates,s.errors),
-                    Err(e) if e.contains("import cancelled by user") => "Импорт отменён; частичный источник удалён".into(),
-                    Err(e)=>format!("Ошибка импорта: {e}")
+        let import_poll = self.import_rx.as_ref().map(|rx| rx.try_recv());
+        match import_poll {
+            Some(Ok(result)) => {
+                self.status = match result {
+                    Ok(stats) => format!(
+                        "Импорт завершён: прочитано {}, добавлено {}, дубликатов {}, ошибок {}",
+                        stats.records_read, stats.records_inserted, stats.duplicates, stats.errors
+                    ),
+                    Err(error) if error.contains("import cancelled by user") =>
+                        "Импорт отменён; частичный источник удалён".into(),
+                    Err(error) => format!("Ошибка импорта: {error}"),
                 };
-                self.import_rx=None;
-                if let Ok(db)=Database::open(&PathBuf::from(&self.data_dir).join("snapshot.sqlite")){self.db=Some(db);}
+                self.import_rx = None;
+                match Database::open(&PathBuf::from(&self.data_dir).join("snapshot.sqlite")) {
+                    Ok(db) => self.db = Some(db),
+                    Err(error) => self.status = format!(
+                        "{}; ошибка повторного открытия базы: {error}", self.status
+                    ),
+                }
                 self.refresh_sources();
-            }else{ctx.request_repaint_after(std::time::Duration::from_millis(300));}
+            }
+            Some(Err(TryRecvError::Empty)) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(300));
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.import_rx = None;
+                self.status = "Фоновый поток импорта завершился аварийно; проверьте базу и журнал".into();
+                if let Ok(db) = Database::open(&PathBuf::from(&self.data_dir).join("snapshot.sqlite")) {
+                    self.db = Some(db);
+                }
+                self.refresh_sources();
+            }
+            None => {}
         }
         egui::Panel::top("top").show(ui,|ui|{
             ui.horizontal(|ui|{
@@ -150,7 +172,7 @@ impl eframe::App for SnapshotApp{
         egui::Panel::left("navigation").resizable(false).default_size(155.0).show(ui,|ui|{
             ui.heading("Разделы"); ui.separator();
             for (page,label) in Page::all(){if ui.selectable_label(self.page==page,label).clicked(){self.page=page;}}
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min),|ui|{ui.separator();ui.label("Snapshot 1.0 · локально");});
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min),|ui|{ui.separator();ui.label("Snapshot 2.0 · локально");});
         });
         egui::CentralPanel::default().show_inside(ui,|ui|{
             match self.page{
@@ -165,7 +187,7 @@ impl eframe::App for SnapshotApp{
                 },
                 Page::Import=>{
                     ui.heading("Импорт данных");
-                    ui.label("Файл CSV / TSV / JSONL / TXT / HEX / BIN, в том числе GZIP");
+                    ui.label("Файл CSV / TSV / JSONL / TXT / HEX, в том числе GZIP. BIN отключён до подтверждения формата.");
                     ui.horizontal(|ui|{
                         ui.label("Автообнаружение D:\\baza");
                         if ui.button("Обновить список").clicked(){self.refresh_discovery();}
