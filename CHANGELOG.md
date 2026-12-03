@@ -94,3 +94,15 @@
 - На экране сопоставления добавлены кнопки назначения источника A или B непосредственно из списка источников.
 
 - Приведены к единому виду тёмная палитра и компактные интервалы элементов интерфейса.
+
+
+## 2026-12-04 — Desktop workflow redesign
+
+- Replaced the plain page/list layout with a structured desktop workspace: sidebar navigation, overview metrics, source table, guided import, source selectors, match summary, export actions, monitoring and storage settings.
+- Added a two-step asynchronous import flow: inspect the file first, review the report, then explicitly confirm import.
+- Added asynchronous recovery of the SQLite connection after an import worker failure.
+- Import now moves the existing SQLite connection into the worker instead of reopening it.
+- Duplicate-source protection compares normalized canonical paths, including equivalent path spellings.
+- Increased the default desktop viewport and refined dark-theme selection styling.
+
+Verification note: these source changes have not yet been compiled or runtime-tested on Windows. See AUDIT_STATUS.md for the current release gate.
