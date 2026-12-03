@@ -202,7 +202,7 @@ mod tests {
     fn reports_invalid_utf8_in_diagnostic_sample() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bad-encoding.txt");
-        std::fs::write(&path, [0xff, b'\\n']).unwrap();
+        std::fs::write(&path, [0xff, b'\n']).unwrap();
         let report = inspect_file(&path).unwrap();
         assert!(!report.utf8_valid);
         assert!(report.notes.iter().any(|note| note.contains("UTF-8")));
