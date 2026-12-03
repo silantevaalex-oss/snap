@@ -398,8 +398,17 @@ impl eframe::App for SnapshotApp{
                 },
                 Page::Matching=>{
                     ui.heading("Точное сопоставление");
-                    ui.label("Введите ID двух источников из списка ниже.");
+                    ui.label("Выберите два набора ниже. Ручной ввод ID оставлен для расширенного сценария.");
                     ui.horizontal(|ui|{ui.label("Источник A");ui.text_edit_singleline(&mut self.left_id);ui.label("Источник B");ui.text_edit_singleline(&mut self.right_id);});
+                    egui::ScrollArea::vertical().max_height(190.0).show(ui,|ui|{
+                        for source in &self.sources {
+                            ui.horizontal(|ui|{
+                                ui.label(format!("#{} · {} · {} записей",source.id,source.name,source.record_count));
+                                if ui.small_button("Назначить A").clicked(){self.left_id=source.id.to_string();}
+                                if ui.small_button("Назначить B").clicked(){self.right_id=source.id.to_string();}
+                            });
+                        }
+                    });
                     if ui.button("Найти точные совпадения").clicked() && self.match_rx.is_none() && self.import_rx.is_none() && self.export_rx.is_none(){
                         let parsed=self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
                         if let Some((left,right))=parsed.filter(|(left,right)|left!=right) {
