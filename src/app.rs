@@ -270,7 +270,7 @@ impl eframe::App for SnapshotApp{
             for (page,label) in Page::all(){if ui.selectable_label(self.page==page,label).clicked(){self.page=page;}}
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min),|ui|{ui.separator();ui.label("Snapshot 2.0 · локально");});
         });
-        egui::CentralPanel::default().show_inside(ui,|ui|{
+        egui::CentralPanel::default().show(ui,|ui|{
             match self.page{
                 Page::Overview=>{
                     ui.heading("Обзор");
