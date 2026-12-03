@@ -272,7 +272,7 @@ fn read_bounded_line<R:BufRead>(reader:&mut R,line:&mut Vec<u8>)->std::io::Resul
 fn import_lines<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,fmt:Format,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
     let mut reader=BufReader::with_capacity(1024*1024,reader);
     let mut line=Vec::with_capacity(4096);
-    let mut batch=Vec::with_capacity(BATCH_SIZE);
+    let mut batch=Vec::with_capacity(batch_size());
     let mut no=0u64;
     loop {
         if cancel.load(Ordering::Relaxed) { return Err(anyhow!("import cancelled by user")); }
@@ -317,7 +317,7 @@ fn import_lines<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,fmt:Forma
 fn import_jsonl<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
     let mut reader=BufReader::with_capacity(1024*1024,reader);
     let mut line=Vec::new();
-    let mut batch=Vec::with_capacity(BATCH_SIZE);
+    let mut batch=Vec::with_capacity(batch_size());
     let mut no=0u64;
     loop {
         if cancel.load(Ordering::Relaxed) { return Err(anyhow!("import cancelled by user")); }
@@ -433,7 +433,7 @@ fn import_delimited<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,delim
     if indexes.is_empty() {
         return Err(anyhow!("no searchable address columns found; expected address/legacy/legacy_uncompressed/nested_segwit/native_segwit"));
     }
-    let mut batch=Vec::with_capacity(BATCH_SIZE);
+    let mut batch=Vec::with_capacity(batch_size());
     for (idx,row) in rdr.records().enumerate(){
         if cancel.load(Ordering::Relaxed) { return Err(anyhow!("import cancelled by user")); }
         let no=idx as u64+1;
