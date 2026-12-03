@@ -66,7 +66,7 @@ pub fn export_matches(conn:&Connection,left:i64,right:i64,path:&Path)->Result<u6
 
 pub fn sample_matches(conn:&Connection,left:i64,right:i64,limit:usize)->Result<Vec<MatchRow>>{
     let mut stmt=conn.prepare(
-        "SELECT DISTINCT a.value FROM records a JOIN records b ON b.value=a.value
+        "SELECT a.value FROM records a JOIN records b ON b.value=a.value
          WHERE a.source_id=?1 AND b.source_id=?2 ORDER BY a.value LIMIT ?3"
     )?;
     let values=stmt.query_map(params![left,right,limit as i64],|r|r.get::<_,String>(0))?;
@@ -77,7 +77,7 @@ pub fn sample_matches(conn:&Connection,left:i64,right:i64,limit:usize)->Result<V
 
 pub fn export_matches_jsonl(conn:&Connection,left:i64,right:i64,path:&Path)->Result<u64>{
     let mut stmt=conn.prepare(
-        "SELECT DISTINCT a.value FROM records a JOIN records b ON b.value=a.value
+        "SELECT a.value FROM records a JOIN records b ON b.value=a.value
          WHERE a.source_id=?1 AND b.source_id=?2 ORDER BY a.value"
     )?;
     let mut rows=stmt.query(params![left,right])?;
@@ -99,11 +99,11 @@ pub fn export_matches_jsonl(conn:&Connection,left:i64,right:i64,path:&Path)->Res
 
 pub fn export_matches_txt(conn:&Connection,left:i64,right:i64,path:&Path)->Result<u64>{
     let mut stmt=conn.prepare(
-        "SELECT DISTINCT a.value FROM records a JOIN records b ON b.value=a.value
+        "SELECT a.value FROM records a JOIN records b ON b.value=a.value
          WHERE a.source_id=?1 AND b.source_id=?2 ORDER BY a.value"
     )?;
     let mut rows=stmt.query(params![left,right])?;
-    let file=std::fs::File::create(path)?;
+    let (file, mut guard) = ExportFileGuard::create(path)?;
     let mut writer=std::io::BufWriter::new(file);
     let mut count=0;
     use std::io::Write;
@@ -113,5 +113,6 @@ pub fn export_matches_txt(conn:&Connection,left:i64,right:i64,path:&Path)->Resul
         count+=1;
     }
     writer.flush()?;
+    guard.commit();
     Ok(count)
 }
