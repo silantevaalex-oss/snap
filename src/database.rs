@@ -80,6 +80,15 @@ impl Database {
                  COMMIT;"
             )?;
         }
+        if schema_version < 3 {
+            conn.execute_batch(
+                "ALTER TABLE sources ADD COLUMN content_sha256 TEXT;
+                 ALTER TABLE sources ADD COLUMN status TEXT NOT NULL DEFAULT 'pending';
+                 CREATE UNIQUE INDEX IF NOT EXISTS uq_sources_content_sha256
+                   ON sources(content_sha256) WHERE content_sha256 IS NOT NULL;
+                 PRAGMA user_version=3;"
+            )?;
+        }
         // The unique (source_id, value) index already serves source-scoped
         // lookups; the older non-unique duplicate index only wastes disk.
         conn.execute_batch("DROP INDEX IF EXISTS idx_records_source_value;")?;
@@ -92,9 +101,18 @@ impl Database {
     }
 
     pub fn create_source(&mut self, name: &str, path: &str) -> Result<i64> {
-        // A canonical input path may be indexed only once. This prevents an
-        // accidental second import from creating a parallel source and
-        // inflating counts; users must remove the old source before reimport.
+        self.create_source_fingerprinted(name, path, None)
+    }
+
+    /// Register a source using both canonical path and a streaming content fingerprint.
+    /// The fingerprint is unique across paths, preventing accidental re-imports
+    /// of renamed or copied datasets.
+    pub fn create_source_fingerprinted(
+        &mut self,
+        name: &str,
+        path: &str,
+        fingerprint: Option<&str>,
+    ) -> Result<i64> {
         let candidate_key = normalized_path_key(Path::new(path));
         let mut statement = self.conn.prepare("SELECT path FROM sources")?;
         let existing_paths = statement.query_map([], |row| row.get::<_, String>(0))?;
@@ -103,8 +121,29 @@ impl Database {
                 anyhow::bail!("этот файл уже зарегистрирован как источник; удалите старый источник перед повторным импортом");
             }
         }
-        self.conn.execute("INSERT INTO sources(name,path) VALUES(?1,?2)", params![name,path])?;
+        if let Some(hash) = fingerprint {
+            let exists: bool = self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sources WHERE content_sha256=?1)",
+                [hash],
+                |row| row.get(0),
+            )?;
+            if exists {
+                anyhow::bail!("файл с идентичным содержимым уже зарегистрирован; повторный импорт заблокирован по SHA-256");
+            }
+        }
+        self.conn.execute(
+            "INSERT INTO sources(name,path,content_sha256,status) VALUES(?1,?2,?3,'running')",
+            params![name,path,fingerprint],
+        )?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn set_source_status(&mut self, source_id: i64, status: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE sources SET status=?1 WHERE id=?2",
+            params![status,source_id],
+        )?;
+        Ok(())
     }
 
     pub fn insert_batch(&mut self, source_id: i64, rows: &[(String,String,u64,String)]) -> Result<(u64,u64)> {
