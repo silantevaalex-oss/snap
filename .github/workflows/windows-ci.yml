@@ -1,0 +1,64 @@
+name: Snapshot Windows CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [snapshot-2.0-hardening]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapshot-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Formatting
+        run: cargo fmt --all -- --check
+
+      - name: Compile tests
+        run: cargo test --all-targets --no-run
+
+      - name: Run tests
+        run: cargo test --all-targets
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Release build
+        run: cargo build --release
+
+      - name: Package CI executable
+        if: success()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/ci | Out-Null
+          Copy-Item target/release/snapshot.exe dist/ci/snapshot.exe
+          Get-FileHash dist/ci/snapshot.exe -Algorithm SHA256 |
+            Format-List | Out-File dist/ci/SHA256SUMS.txt -Encoding utf8
+
+      - name: Upload verified build
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-windows-x64-ci
+          path: dist/ci/*
+          if-no-files-found: error
+          retention-days: 14
