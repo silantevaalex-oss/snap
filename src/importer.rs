@@ -7,7 +7,9 @@ use std::{fs::File, io::{BufRead, BufReader, Read}, path::Path, sync::{Arc, Mute
 
 use crate::{database::Database, model::ImportStats, normalize::{normalize_address, normalize_opaque20_hex, normalize_p2pkh}};
 
-const BATCH_SIZE: usize = 20_000;
+const BATCH_SIZE: usize = 10_000;
+const QUEUE_BATCHES: usize = 2;
+const MIN_FREE_SPACE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DELIMITED_RECORD_BYTES: usize = 8 * 1024 * 1024;
 
@@ -73,7 +75,7 @@ pub fn import_file_with_progress(
     let mut stats = ImportStats { source_id, bytes_total, message: "Import running".into(), ..Default::default() };
     publish_progress(&stats, &progress, &byte_counter);
     let import_result = thread::scope(|scope| -> Result<()> {
-        let (tx, rx) = bounded::<DbMessage>(4);
+        let (tx, rx) = bounded::<DbMessage>(QUEUE_BATCHES);
         let writer = scope.spawn(move || -> Result<(u64, u64)> {
             let mut inserted_total = 0u64;
             let mut duplicate_total = 0u64;
@@ -84,10 +86,22 @@ pub fn import_file_with_progress(
             while let Ok(message) = rx.recv() {
                 if write_error.is_some() { continue; }
                 let result = match message {
-                    DbMessage::Batch(rows) => db.insert_batch(source_id, &rows).map(|(inserted, duplicates)| {
-                        inserted_total += inserted;
-                        duplicate_total += duplicates;
-                    }),
+                    DbMessage::Batch(rows) => {
+                        match db.available_data_space() {
+                            Ok(free) if free >= MIN_FREE_SPACE_BYTES => {
+                                db.insert_batch(source_id, &rows).map(|(inserted, duplicates)| {
+                                    inserted_total += inserted;
+                                    duplicate_total += duplicates;
+                                })
+                            }
+                            Ok(free) => Err(anyhow!(
+                                "continuous disk guard stopped import: only {} MiB remain; at least {} MiB required",
+                                free / 1024 / 1024,
+                                MIN_FREE_SPACE_BYTES / 1024 / 1024
+                            )),
+                            Err(error) => Err(error),
+                        }
+                    },
                     DbMessage::Error(record_no, message) => db.add_error(source_id, record_no, &message),
                 };
                 if let Err(error) = result { write_error = Some(error); }
