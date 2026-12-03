@@ -121,6 +121,9 @@ impl SnapshotApp{
             if db.is_source_path(&path)? {
                 anyhow::bail!("Нельзя экспортировать поверх исходного файла, зарегистрированного в базе");
             }
+            if path.exists() {
+                anyhow::bail!("Файл экспорта уже существует; укажите новый путь, чтобы не перезаписать данные");
+            }
             let exported = match format {
                 "jsonl" => matching::export_matches_jsonl(&db.conn,left,right,&path),
                 "txt" => matching::export_matches_txt(&db.conn,left,right,&path),
