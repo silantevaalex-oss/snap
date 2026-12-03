@@ -193,3 +193,24 @@ impl Database {
         Ok(())
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_source_path_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("snapshot.sqlite");
+        let input_path = dir.path().join("addresses.txt");
+        std::fs::write(&input_path, "fixture").unwrap();
+        let canonical = std::fs::canonicalize(&input_path).unwrap();
+        let path = canonical.to_string_lossy().to_string();
+        let mut db = Database::open(&db_path).unwrap();
+        db.create_source("first", &path).unwrap();
+        let error = db.create_source("second", &path).unwrap_err();
+        assert!(error.to_string().contains("уже зарегистрирован"));
+        assert_eq!(db.sources().unwrap().len(), 1);
+    }
+}
