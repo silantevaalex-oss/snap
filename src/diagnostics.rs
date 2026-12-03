@@ -10,6 +10,8 @@ pub struct FileDiagnostic {
     pub physical_bytes: u64,
     pub gzip: bool,
     pub detected_format: String,
+    pub confidence: String,
+    pub sample_truncated: bool,
     pub delimiter: String,
     pub headers: Vec<String>,
     pub sample_rows: usize,
@@ -38,6 +40,8 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
         physical_bytes: metadata.len(),
         gzip,
         detected_format: "Не определён".into(),
+        confidence: "Низкая".into(),
+        sample_truncated: truncated,
         ..Default::default()
     };
     if truncated { result.notes.push("Проба ограничена 2 MiB; статистика относится только к образцу".into()); }
@@ -63,6 +67,7 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
                 Err(_) => result.invalid_samples += 1,
             }
         }
+        result.confidence = if result.valid_address_samples > 0 && result.invalid_samples == 0 { "Высокая".into() } else if result.sample_rows > 0 { "Средняя".into() } else { "Низкая".into() };
         result.notes.push("JSONL распознан по структуре образца; приватные ключи и metadata не индексируются".into());
     } else if lower.ends_with(".csv") || lower.ends_with(".tsv") || first.contains(',') || first.contains('\t') {
         let delimiter = if first.matches('\t').count() > first.matches(',').count() { b'\t' } else { b',' };
@@ -86,6 +91,7 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
                 }
             }
         }
+        result.confidence = if !result.headers.is_empty() && result.valid_address_samples > 0 && result.invalid_samples == 0 { "Высокая".into() } else if !result.headers.is_empty() { "Средняя".into() } else { "Низкая".into() };
         if result.headers.is_empty() { result.notes.push("Не удалось прочитать заголовки".into()); }
         if !result.headers.iter().any(|h| ["address","legacy","legacy_uncompressed","nested_segwit","native_segwit"].contains(&h.trim().to_ascii_lowercase().as_str())) {
             result.notes.push("Не найдены разрешённые адресные столбцы; импорт должен быть отклонён".into());
@@ -98,12 +104,15 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
             if crate::normalize::normalize_opaque20_hex(line).is_some() { result.opaque20_samples += 1; }
             else { result.invalid_samples += 1; }
         }
+        result.confidence = if result.sample_rows > 0 && result.invalid_samples == 0 { "Высокая".into() } else if result.opaque20_samples > 0 { "Средняя".into() } else { "Низкая".into() };
         result.notes.push("40 hex-символов классифицируются только как opaque20, не как HASH160".into());
     } else if lower.ends_with(".bin") {
         result.detected_format = "BIN неизвестной структуры".into();
+        result.confidence = "Недостаточно данных".into();
         result.notes.push("Диагностика не подтверждает структуру записей; импорт заблокирован".into());
     } else if lower.ends_with(".blf") {
         result.detected_format = "BLF неизвестной структуры".into();
+        result.confidence = "Недостаточно данных".into();
         result.notes.push("Парсер BLF не реализован; импорт заблокирован".into());
     } else if lower.ends_with(".txt") {
         result.detected_format = "TXT / Base58Check P2PKH-кандидат".into();
@@ -113,6 +122,7 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
             if crate::normalize::normalize_p2pkh(line).is_some() { result.valid_address_samples += 1; }
             else { result.invalid_samples += 1; }
         }
+        result.confidence = if result.sample_rows > 0 && result.invalid_samples == 0 { "Высокая".into() } else if result.valid_address_samples > 0 { "Средняя".into() } else { "Низкая".into() };
         result.notes.push("В TXT принимаются только адреса P2PKH с корректной Base58Check и version byte".into());
     } else {
         result.notes.push("Формат не входит в безопасный список поддерживаемых типов".into());
