@@ -31,11 +31,15 @@ pub struct SnapshotApp{
     diagnostic_rx:Option<Receiver<Result<(String,bool,String),String>>>,
     diagnostic_passed:bool,
     match_rx:Option<Receiver<Result<(u64,Vec<MatchRow>),String>>>,
+    result_page_rx:Option<Receiver<Result<(u64,Vec<MatchRow>),String>>>,
     export_rx:Option<Receiver<Result<String,String>>>,
     import_stats:Arc<Mutex<ImportStats>>,
     export_path:String,
     diagnostic_report:String,
     match_preview:Vec<MatchRow>,
+    result_query:String,
+    result_page:usize,
+    result_descending:bool,
     journal_entries:Vec<String>,
     import_cancel:Arc<AtomicBool>,
     import_started:Option<Instant>,
@@ -58,10 +62,10 @@ impl SnapshotApp{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
             db:None,sources:vec![],discovered_files:vec![],startup_rx:Some(startup_rx),
             left_id:String::new(),right_id:String::new(),match_count:None,
-            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,export_rx:None,
+            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,result_page_rx:None,export_rx:None,
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
-            diagnostic_report:String::new(),match_preview:vec![],journal_entries:vec![],
+            diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_page:0,result_descending:false,journal_entries:vec![],
             import_cancel:Arc::new(AtomicBool::new(false)),import_started:None
         }
     }
@@ -110,6 +114,26 @@ impl SnapshotApp{
             Err(e)=>self.status=format!("Ошибка открытия базы в новом каталоге: {e}"),
         }
     }
+    fn request_result_page(&mut self) {
+        if self.result_page_rx.is_some() || self.match_rx.is_some() { return; }
+        let Some((left,right)) = self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok()) else { return; };
+        if left == right { return; }
+        let path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+        let query = self.result_query.clone();
+        let descending = self.result_descending;
+        let offset = self.result_page.saturating_mul(100);
+        let (tx,rx) = bounded(1);
+        self.result_page_rx = Some(rx);
+        self.status = format!("Загрузка страницы {}…", self.result_page + 1);
+        thread::spawn(move || {
+            let result = (|| -> anyhow::Result<(u64,Vec<MatchRow>)> {
+                let db = Database::open(&path)?;
+                matching::page_matches(&db.conn,left,right,&query,descending,100,offset)
+            })().map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+    }
+
     fn export_matches_with(&mut self, format: &str) {
         if self.export_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() {
             self.status="Дождитесь завершения текущей операции перед экспортом".into();
