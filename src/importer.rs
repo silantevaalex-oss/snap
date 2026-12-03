@@ -116,7 +116,8 @@ fn import_jsonl<R:Read>(db:&mut Database,source:i64,reader:R,stats:&mut ImportSt
     let mut line=Vec::new();
     let mut batch=Vec::with_capacity(BATCH_SIZE);
     let mut no=0u64;
-    // Only address-bearing fields are indexed. `value` is dataset metadata;\n        // WIF/private-key fields are secrets/key material, not addresses.\n        let fields=["address","legacy","legacy_uncompressed","nested_segwit","native_segwit"];
+    // Only address-bearing fields are indexed. `value` is dataset metadata;
+        // WIF/private-key fields are secrets/key material, not addresses.\n        let fields=["address","legacy","legacy_uncompressed","nested_segwit","native_segwit"];
     loop {
         line.clear();
         if reader.read_until(b'\n',&mut line)?==0 {break}
@@ -146,7 +147,8 @@ fn import_jsonl<R:Read>(db:&mut Database,source:i64,reader:R,stats:&mut ImportSt
 fn import_delimited<R:Read>(db:&mut Database,source:i64,reader:R,delimiter:u8,stats:&mut ImportStats)->Result<()> {
     let mut rdr=csv::ReaderBuilder::new().delimiter(delimiter).flexible(true).from_reader(reader);
     let headers=rdr.headers()?.clone();
-    // Never index numeric/value metadata or WIF/private-key material as addresses.\n    let searchable=["address","legacy","legacy_uncompressed","nested_segwit","native_segwit"];
+    // Never index numeric/value metadata or WIF/private-key material as addresses.
+    let searchable=["address","legacy","legacy_uncompressed","nested_segwit","native_segwit"];
     let indexes:Vec<(usize,String)>=headers.iter().enumerate()
         .filter(|(_,h)|searchable.contains(&h.trim().to_ascii_lowercase().as_str()))
         .map(|(i,h)|(i,h.to_string())).collect();
@@ -170,4 +172,48 @@ fn import_delimited<R:Read>(db:&mut Database,source:i64,reader:R,delimiter:u8,st
     }
     if indexes.is_empty(){return Err(anyhow!("no searchable columns found; expected address/value/legacy/WIF columns"))}
     flush(db,source,&mut batch,stats)
+}
+
+
+#[cfg(test)]
+mod address_field_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn jsonl_indexes_addresses_but_not_value_or_wif() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.sqlite");
+        let mut db = Database::open(&path).unwrap();
+        let source = db.create_source("fixture", "memory").unwrap();
+        let input = br#"{"local_id":"x1","value":"123.45","priv_hex":"deadbeef","wif_compressed":"L1abc","address":"1BoatSLRHtKNngkdXEeobR76b53LETtpyT"}"#;
+        let mut stats = ImportStats::default();
+        import_jsonl(&mut db, source, Cursor::new(input), &mut stats).unwrap();
+
+        let count: i64 = db.conn.query_row(
+            "SELECT COUNT(*) FROM records WHERE source_id=?1", [source], |row| row.get(0)
+        ).unwrap();
+        let address_count: i64 = db.conn.query_row(
+            "SELECT COUNT(*) FROM records WHERE source_id=?1 AND value=?2",
+            rusqlite::params![source, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT"], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(address_count, 1);
+    }
+
+    #[test]
+    fn delimited_import_excludes_value_and_wif_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.sqlite");
+        let mut db = Database::open(&path).unwrap();
+        let source = db.create_source("fixture", "memory").unwrap();
+        let input = b"address,value,wif\\n1BoatSLRHtKNngkdXEeobR76b53LETtpyT,999,L1abc\\n";
+        let mut stats = ImportStats::default();
+        import_delimited(&mut db, source, Cursor::new(input), b',', &mut stats).unwrap();
+
+        let count: i64 = db.conn.query_row(
+            "SELECT COUNT(*) FROM records WHERE source_id=?1", [source], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(count, 1);
+    }
 }
