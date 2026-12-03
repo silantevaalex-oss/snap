@@ -75,6 +75,9 @@ impl SnapshotApp{
                 self.match_count=None;
                 self.match_preview.clear();
                 self.journal_entries.clear();
+                self.import_stats=Arc::new(Mutex::new(ImportStats::default()));
+                self.import_started=None;
+                self.import_cancel.store(false,Ordering::Relaxed);
                 self.export_path=PathBuf::from(&self.data_dir).join("matches.csv").display().to_string();
                 let settings_result = std::env::current_exe()
                     .ok()
