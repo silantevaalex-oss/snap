@@ -33,9 +33,9 @@ They are metadata or private-key material and are excluded from the searchable i
 
 TXT imports only checksum-valid Base58Check P2PKH addresses (mainnet and test-family
 version prefixes). HEX imports exactly 40 hexadecimal characters per line as opaque
-20-byte values, namespaced separately from Bitcoin addresses. BIN imports fixed-width
-20-byte records as opaque hexadecimal values. Opaque 20-byte records are not assumed
-to be HASH160 or valid Bitcoin addresses. Arbitrary text and invalid address checksums
+20-byte values, namespaced separately from Bitcoin addresses. BIN is deliberately
+rejected until its actual record structure is verified. Opaque 20-byte records are not
+assumed to be HASH160 or valid Bitcoin addresses. Arbitrary text and invalid address checksums
 are rejected.
 
 CSV/TSV imports only the address fields listed above. A file with no supported address
