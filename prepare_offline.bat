@@ -68,8 +68,8 @@ if not exist "Cargo.lock" (
   exit /b 1
 )
 
-echo [2/3] Vendor all target dependencies...
-cargo vendor vendor > ".cargo\config.toml"
+echo [2/5] Vendor all target dependencies...
+cargo vendor --locked vendor > ".cargo\config.toml"
 if errorlevel 1 exit /b 1
 if not exist ".cargo\config.toml" (
   echo ERROR: Cargo vendor configuration was not created.
@@ -84,14 +84,24 @@ if not exist "vendor\." (
   exit /b 1
 )
 
-echo [3/3] Verify fully offline dependency resolution...
+echo [3/5] Verify fully offline dependency resolution...
 cargo metadata --locked --offline --format-version 1 >nul
 if errorlevel 1 (
   echo ERROR: Offline metadata validation failed.
   exit /b 1
 )
 
+echo [4/5] Run the complete release test suite offline...
+cargo fmt --all -- --check
+if errorlevel 1 exit /b 1
+cargo test --release --locked --offline
+if errorlevel 1 exit /b 1
+
+echo [5/5] Verify the release build offline...
+cargo build --release --locked --offline
+if errorlevel 1 exit /b 1
+
 echo.
-echo OFFLINE BUNDLE PREPARED AND VERIFIED.
+echo OFFLINE BUNDLE PREPARED, TESTED AND BUILT.
 echo Keep Cargo.lock, vendor\ and .cargo\config.toml together.
 exit /b 0
