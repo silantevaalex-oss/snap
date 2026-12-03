@@ -165,3 +165,23 @@ fn delimited_rows_with_inconsistent_column_counts_are_logged() {
     assert_eq!(stats.records_inserted, 1);
     assert_eq!(stats.errors, 1);
 }
+
+#[test]
+fn txt_utf8_bom_does_not_hide_first_p2pkh_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("bom.txt");
+    fs::write(&input, "\u{feff}1BoatSLRHtKNngkdXEeobR76b53LETtpyT\n").unwrap();
+    let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+    let stats = import_file(&mut db, Path::new(&input), "bom-txt").unwrap();
+    assert_eq!(stats.records_inserted, 1);
+}
+
+#[test]
+fn hex_utf8_bom_does_not_hide_first_opaque20_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("bom.hex");
+    fs::write(&input, "\u{feff}AABBCCDDEEFF00112233445566778899AABBCCDD\n").unwrap();
+    let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+    let stats = import_file(&mut db, Path::new(&input), "bom-hex").unwrap();
+    assert_eq!(stats.records_inserted, 1);
+}
