@@ -18,6 +18,7 @@ crossbeam-channel = "0.5"
 eframe = "0.38"
 rfd = "0.15"
 fs2 = "0.4"
+sha2 = "0.10"
 
 [dev-dependencies]
 tempfile = "3"
