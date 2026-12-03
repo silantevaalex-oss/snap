@@ -85,7 +85,7 @@ impl SnapshotApp{
         }
     }
     fn change_data_dir(&mut self, path: PathBuf) {
-        if self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() { self.status="Нельзя менять каталог во время активной операции".into(); return; }
+        if self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() { self.status="Нельзя менять каталог во время активной операции".into(); return; }
         if let Err(e)=std::fs::create_dir_all(&path) { self.status=format!("Не удалось создать каталог: {e}"); return; }
         match Database::open(&path.join("snapshot.sqlite")) {
             Ok(db) => {
@@ -135,7 +135,7 @@ impl SnapshotApp{
     }
 
     fn export_matches_with(&mut self, format: &str) {
-        if self.export_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() {
+        if self.export_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() || self.result_page_rx.is_some() {
             self.status="Дождитесь завершения текущей операции перед экспортом".into();
             return;
         }
@@ -196,7 +196,7 @@ impl SnapshotApp{
     }
 
     fn start_diagnostics(&mut self) {
-        if self.import_rx.is_some() || self.match_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() {
+        if self.import_rx.is_some() || self.match_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() {
             self.status = "Дождитесь завершения текущей операции".into();
             return;
         }
