@@ -85,6 +85,8 @@ The complete tracked tree on `snapshot-2.0-hardening` was enumerated (26 files):
 - SQLite deduplication migration is transactional; redundant source/value index creation was removed; integer conversions to SQLite's signed INTEGER range are checked.
 - Exact-match queries no longer request redundant DISTINCT work because the per-source unique index guarantees one value per source.
 - UI validates distinct existing source IDs and export paths; missing export directories are created.
+- Post-import SQLite optimization is now best-effort: a maintenance warning cannot misreport already committed source data as a failed import.
+- CSV/TSV readers now reject inconsistent record widths rather than silently accepting short/long rows.
 - Live build output is no longer printed twice. Offline preparation uses the same live terminal/log runner and now checks locked dependency metadata, runs release tests offline and builds offline.
 - The PowerShell preflight now executes the actual live runner against a temporary BAT that emits both stdout and stderr and exits with code 7; it checks the log and returned exit code.
 
