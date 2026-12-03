@@ -15,7 +15,7 @@ fn main() {
     writer.flush().unwrap();
     let db_path=root.join("system.sqlite");
     let mut db=Database::open(&db_path).unwrap();
-    importer::set_resource_limits(10_000,2,256,75);
+    importer::set_resource_limits(10_000,2,64,256,75);
     let cancel=Arc::new(AtomicBool::new(false));
     let start=Instant::now();
     let mut system=System::new();
