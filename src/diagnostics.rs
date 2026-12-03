@@ -165,4 +165,22 @@ mod tests {
         assert_eq!(d.valid_address_samples,1);
         assert_eq!(d.detected_format,"JSONL-кандидат");
     }
+    #[test]
+    fn rejects_gzip_extension_without_gzip_signature() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("not-gzip.jsonl.gz");
+        std::fs::write(&path, "{\"address\":\"1BoatSLRHtKNngkdXEeobR76b53LETtpyT\"}\n").unwrap();
+        assert!(inspect_file(&path).unwrap_err().to_string().contains("GZIP signature is missing"));
+    }
+
+    #[test]
+    fn tsv_extension_controls_diagnostic_delimiter() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.tsv");
+        std::fs::write(&path, "address,description\n1BoatSLRHtKNngkdXEeobR76b53LETtpyT,example\n").unwrap();
+        let report = inspect_file(&path).unwrap();
+        assert_eq!(report.delimiter, "TAB");
+        assert_eq!(report.headers.len(), 1);
+    }
+
 }
