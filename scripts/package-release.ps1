@@ -41,7 +41,7 @@ try {
     $stage = Join-Path $stageRoot 'portable-staging'
     $portableZip = Join-Path $stageRoot 'snapshot-portable.zip'
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
-    Copy-Item -LiteralPath $exe -Destination $stage -Force
+    Copy-Item -LiteralPath $exe -Destination (Join-Path $stage 'snapshot.exe') -Force
     Copy-Item -LiteralPath $readme -Destination $stage -Force
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $portableZip -Force
 
