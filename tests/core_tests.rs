@@ -43,3 +43,15 @@ fn registered_input_paths_are_protected_from_export_overwrite() {
     assert!(db.is_source_path(&input).unwrap());
     assert!(!db.is_source_path(&dir.path().join("results.csv")).unwrap());
 }
+
+#[test]
+fn export_does_not_overwrite_existing_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Database::open(&dir.path().join("test.sqlite")).unwrap();
+    let left = db.create_source("left", "left.csv").unwrap();
+    let right = db.create_source("right", "right.csv").unwrap();
+    let output = dir.path().join("existing.csv");
+    std::fs::write(&output, "preserve this file").unwrap();
+    assert!(matching::export_matches(&db.conn, left, right, &output).is_err());
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "preserve this file");
+}
