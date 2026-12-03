@@ -353,17 +353,7 @@ impl eframe::App for SnapshotApp{
                         }
                     });
                     ui.horizontal(|ui|{ui.label("Имя источника");ui.text_edit_singleline(&mut self.source_name);});
-                    if ui.button("Диагностика файла перед импортом").clicked() {
-                        self.diagnostic_report = match diagnostics::inspect_file(&PathBuf::from(self.file_path.trim())) {
-                            Ok(d) => format!(
-                                "Формат: {}\nУверенность по выборке: {}\nРазмер: {} байт\nGZIP: {}\nПроба обрезана: {}\nUTF-8 корректен: {}\nРазделитель: {}\nЗаголовки: {}\nСтрок образца: {}\nВалидных адресов: {}\nOpaque20: {}\nОшибок образца: {}\n{}",
-                                d.detected_format, d.confidence, d.physical_bytes, d.gzip, d.sample_truncated,
-                                d.utf8_valid, d.delimiter, d.headers.join(", "), d.sample_rows, d.valid_address_samples,
-                                d.opaque20_samples, d.invalid_samples, d.notes.join("; ")
-                            ),
-                            Err(e) => format!("Ошибка диагностики: {e}")
-                        };
-                    }
+                    ui.label("Формат проверяется автоматически в фоновом потоке перед импортом.");
                     if !self.diagnostic_report.is_empty() {
                         ui.separator();
                         ui.label(&self.diagnostic_report);
