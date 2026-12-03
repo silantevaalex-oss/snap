@@ -13,7 +13,7 @@ brute-force private keys and does not require Bitcoin Core.
 - Batched SQLite writes, WAL, prepared statements and bounded import batches.
 - Import counters, duplicate counts and bounded error messages stored in SQLite.
 - Exact indexed matching between imported sources.
-- CSV export of unique exact matches.
+- Streaming CSV, JSONL and TXT exports of unique exact matches.
 - Tests for normalization, exact matching, duplicate handling, and exclusion of metadata/WIF
   fields from JSONL and CSV address indexes.
 
