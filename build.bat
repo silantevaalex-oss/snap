@@ -140,8 +140,6 @@ echo [4/4] Create release archives...
 powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\package-release.ps1" -Root "%CD%"
 if errorlevel 1 exit /b 1
 if not exist "dist\snapshot-source.zip" (echo ERROR: Source archive was not created.& exit /b 1)
-if errorlevel 1 exit /b 1
-if not exist "dist\snapshot-source.zip" (echo ERROR: Source archive was not created.& exit /b 1)
 if not exist "dist\snapshot-portable.zip" (echo ERROR: Portable archive was not created.& exit /b 1)
 if not exist "dist\SHA256SUMS.txt" (echo ERROR: SHA256 manifest was not created.& exit /b 1)
 
