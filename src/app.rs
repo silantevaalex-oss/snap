@@ -219,13 +219,16 @@ impl eframe::App for SnapshotApp{
         match import_poll {
             Some(Ok(result)) => {
                 self.status = match result {
-                    Ok(stats) => format!(
-                        "Импорт завершён: прочитано {}, добавлено {}, дубликатов {}, ошибок {}",
-                        stats.records_read, stats.records_inserted, stats.duplicates, stats.errors
-                    ) + if stats.message != "Import complete" {
-                        format!(" · {}", stats.message)
-                    } else {
-                        String::new()
+                    Ok(stats) => {
+                        let summary = format!(
+                            "Импорт завершён: прочитано {}, добавлено {}, дубликатов {}, ошибок {}",
+                            stats.records_read, stats.records_inserted, stats.duplicates, stats.errors
+                        );
+                        if stats.message != "Import complete" {
+                            format!("{summary} · {}", stats.message)
+                        } else {
+                            summary
+                        }
                     },
                     Err(error) if error.contains("import cancelled by user") =>
                         "Импорт отменён; частичный источник удалён".into(),
