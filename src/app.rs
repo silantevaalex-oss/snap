@@ -45,7 +45,7 @@ impl SnapshotApp{
         let discovered_files=discover_known_sources(std::path::Path::new("D:\\baza")).unwrap_or_default();
         let mut app=Self{page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),db,sources:vec![],discovered_files,
             left_id:String::new(),right_id:String::new(),match_count:None,status,import_rx:None,
-            import_stats:Arc::new(Mutex::new(ImportStats::default())),export_path:"D:\\SnapshotData\\matches.csv".into(),diagnostic_report:String::new(),match_preview:vec![],journal_entries:vec![],import_cancel:Arc::new(AtomicBool::new(false)),import_started:None};
+            import_stats:Arc::new(Mutex::new(ImportStats::default())),export_path:PathBuf::from(&data_dir).join("matches.csv").display().to_string(),diagnostic_report:String::new(),match_preview:vec![],journal_entries:vec![],import_cancel:Arc::new(AtomicBool::new(false)),import_started:None};
         app.refresh_sources(); app
     }
     fn refresh_discovery(&mut self){
@@ -62,13 +62,16 @@ impl SnapshotApp{
                 self.db=Some(db);
                 self.data_dir=path.display().to_string();
                 self.export_path=PathBuf::from(&self.data_dir).join("matches.csv").display().to_string();
-                if let Ok(exe)=std::env::current_exe() {
-                    if let Some(parent)=exe.parent() {
-                        let _=std::fs::write(parent.join("snapshot.settings"),&self.data_dir);
-                    }
-                }
+                let settings_result = std::env::current_exe()
+                    .ok()
+                    .and_then(|exe| exe.parent().map(|parent| parent.join("snapshot.settings")))
+                    .ok_or_else(|| std::io::Error::other("не удалось определить каталог EXE"))
+                    .and_then(|settings| std::fs::write(settings, &self.data_dir));
                 self.refresh_sources();
-                self.status="Каталог данных изменён".into();
+                self.status = match settings_result {
+                    Ok(()) => "Каталог данных изменён; настройка сохранена".into(),
+                    Err(error) => format!("Каталог данных изменён, но настройка не сохранена: {error}"),
+                };
             }
             Err(e)=>self.status=format!("Ошибка открытия базы в новом каталоге: {e}"),
         }
