@@ -116,10 +116,12 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
         }
     } else if lower.ends_with(".hex") {
         result.detected_format = "HEX-кандидат (opaque20)".into();
-        for line in text.lines().take(200) {
-            if line.trim().is_empty() { continue; }
+        for (index,line) in text.lines().take(200).enumerate() {
+            let value = line.trim();
+            let value = if index == 0 { value.strip_prefix('\u{feff}').unwrap_or(value) } else { value };
+            if value.is_empty() { continue; }
             result.sample_rows += 1;
-            if crate::normalize::normalize_opaque20_hex(line).is_some() { result.opaque20_samples += 1; }
+            if crate::normalize::normalize_opaque20_hex(value).is_some() { result.opaque20_samples += 1; }
             else { result.invalid_samples += 1; }
         }
         result.confidence = if result.sample_rows > 0 && result.invalid_samples == 0 { "Высокая".into() } else if result.opaque20_samples > 0 { "Средняя".into() } else { "Низкая".into() };
@@ -134,10 +136,12 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
         result.notes.push("Парсер BLF не реализован; импорт заблокирован".into());
     } else if lower.ends_with(".txt") {
         result.detected_format = "TXT / Base58Check P2PKH-кандидат".into();
-        for line in text.lines().take(200) {
-            if line.trim().is_empty() { continue; }
+        for (index,line) in text.lines().take(200).enumerate() {
+            let value = line.trim();
+            let value = if index == 0 { value.strip_prefix('\u{feff}').unwrap_or(value) } else { value };
+            if value.is_empty() { continue; }
             result.sample_rows += 1;
-            if crate::normalize::normalize_p2pkh(line).is_some() { result.valid_address_samples += 1; }
+            if crate::normalize::normalize_p2pkh(value).is_some() { result.valid_address_samples += 1; }
             else { result.invalid_samples += 1; }
         }
         result.confidence = if result.sample_rows > 0 && result.invalid_samples == 0 { "Высокая".into() } else if result.valid_address_samples > 0 { "Средняя".into() } else { "Низкая".into() };
