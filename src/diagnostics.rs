@@ -23,6 +23,9 @@ pub struct FileDiagnostic {
 }
 
 pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
+    let canonical_path = std::fs::canonicalize(path)
+        .with_context(|| format!("resolve {}", path.display()))?;
+    let path = canonical_path.as_path();
     let metadata = std::fs::metadata(path).with_context(|| format!("stat {}", path.display()))?;
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let mut probe = BufReader::new(file);
