@@ -72,6 +72,7 @@ pub fn import_file_with_progress(
         return Err(anyhow!("unsupported file extension; expected CSV, TSV, JSONL, TXT, HEX, or BIN (optionally GZIP)"));
     };
     let source_id = db.create_source_fingerprinted(source_name, &path_text, Some(&fingerprint))?;
+    db.set_source_status(source_id, "running")?;
     let mut stats = ImportStats { source_id, bytes_total, message: "Import running".into(), ..Default::default() };
     publish_progress(&stats, &progress, &byte_counter);
     let import_result = thread::scope(|scope| -> Result<()> {
@@ -121,7 +122,9 @@ pub fn import_file_with_progress(
         parsed
     });
     if let Err(error) = import_result {
-        db.delete_source(source_id)?;
+        // Keep committed batches and the fingerprint. A retry replays from
+        // byte zero; SQLite uniqueness makes already committed rows idempotent.
+        db.set_source_status(source_id, "paused")?;
         stats.bytes_read=byte_counter.load(Ordering::Relaxed);
         stats.records_inserted=0;
         stats.duplicates=0;
