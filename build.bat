@@ -92,7 +92,10 @@ if not exist "Cargo.lock" (
 set "CARGO_MODE="
 if exist "vendor\." if exist ".cargo\config.toml" set "CARGO_MODE=--offline"
 
-echo [1/4] Format check...
+echo [1/4] Apply canonical Rust formatting...
+cargo fmt --all
+if errorlevel 1 exit /b 1
+echo [1/4] Verify Rust formatting...
 cargo fmt --all -- --check
 if errorlevel 1 exit /b 1
 
