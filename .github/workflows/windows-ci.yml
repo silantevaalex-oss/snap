@@ -22,24 +22,26 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Generate and commit Cargo.lock
-        shell: pwsh
-        run: |
-          cargo generate-lockfile
-          if (-not (Test-Path Cargo.lock)) { throw 'Cargo.lock was not generated' }
-          git add Cargo.lock
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git diff --cached --quiet
-          if ($LASTEXITCODE -ne 0) {
-            git commit -m 'Lock reproducible Rust dependencies'
-            git push origin HEAD:${{ github.ref_name }}
-          }
-
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+
+      - name: Generate Cargo.lock
+        shell: pwsh
+        run: |
+          cargo generate-lockfile
+          if (-not (Test-Path Cargo.lock)) { throw 'Cargo.lock was not generated' }
+          if ('${{ github.event_name }}' -ne 'pull_request') {
+            git add Cargo.lock
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git diff --cached --quiet
+            if ($LASTEXITCODE -ne 0) {
+              git commit -m 'Lock reproducible Rust dependencies'
+              git push origin HEAD:${{ github.ref_name }}
+            }
+          }
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
