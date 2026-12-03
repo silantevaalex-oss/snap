@@ -1,11 +1,12 @@
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::{model::SourceInfo, normalize::normalize_value};
 
 pub struct Database {
     pub conn: Connection,
+    data_dir: PathBuf,
 }
 
 fn normalized_path_key(path: &Path) -> String {
@@ -92,7 +93,12 @@ impl Database {
         // The unique (source_id, value) index already serves source-scoped
         // lookups; the older non-unique duplicate index only wastes disk.
         conn.execute_batch("DROP INDEX IF EXISTS idx_records_source_value;")?;
-        Ok(Self { conn })
+        Ok(Self { conn, data_dir: path.parent().unwrap_or(Path::new(".")).to_path_buf() })
+    }
+
+    /// Return free bytes on the volume that stores the SQLite database.
+    pub fn available_data_space(&self) -> Result<u64> {
+        Ok(fs2::available_space(&self.data_dir)?)
     }
 
     pub fn delete_source(&mut self, source_id: i64) -> Result<()> {
