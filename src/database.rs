@@ -35,7 +35,7 @@ impl Database {
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=NORMAL;
-             PRAGMA temp_store=MEMORY;
+             PRAGMA temp_store=FILE;
              PRAGMA foreign_keys=ON;
              PRAGMA cache_size=-65536;
              CREATE TABLE IF NOT EXISTS sources(
