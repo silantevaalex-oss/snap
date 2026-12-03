@@ -660,10 +660,43 @@ impl eframe::App for SnapshotApp{
                             if ui.add_enabled(enabled, egui::Button::new("Экспорт TXT")).clicked() { self.export_matches_with("txt"); }
                         });
                         ui.add_space(10.0);
-                        ui.heading("Предпросмотр");
+                        ui.heading("Результаты · поиск и страницы");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut self.result_query)
+                                .hint_text("Фильтр по адресу")
+                                .desired_width(300.0));
+                            if ui.add_enabled(self.match_count.is_some() && !busy, egui::Button::new("Найти")).clicked() {
+                                self.result_page = 0;
+                                self.request_result_page();
+                            }
+                            let sort_label = if self.result_descending { "Сортировка: Я → А" } else { "Сортировка: А → Я" };
+                            if ui.add_enabled(self.match_count.is_some() && !busy, egui::Button::new(sort_label)).clicked() {
+                                self.result_descending = !self.result_descending;
+                                self.result_page = 0;
+                                self.request_result_page();
+                            }
+                        });
+                        let total = self.match_count.unwrap_or(0);
+                        let pages = total.div_ceil(100).max(1);
+                        ui.horizontal(|ui| {
+                            if ui.add_enabled(self.result_page > 0 && !busy, egui::Button::new("← Назад")).clicked() {
+                                self.result_page -= 1;
+                                self.request_result_page();
+                            }
+                            ui.label(format!("Страница {} из {} · всего {} совпадений", self.result_page + 1, pages, total));
+                            if ui.add_enabled(self.result_page + 1 < pages && !busy, egui::Button::new("Далее →")).clicked() {
+                                self.result_page += 1;
+                                self.request_result_page();
+                            }
+                        });
                         egui::Frame::group(ui.style()).show(ui, |ui| {
-                            if self.match_preview.is_empty() { ui.label("Пока нет строк. Запустите сопоставление."); }
-                            else { for row in &self.match_preview { ui.monospace(&row.value); } }
+                            if self.match_preview.is_empty() {
+                                ui.label("Нет строк на этой странице. Проверьте фильтр или запустите сопоставление.");
+                            } else {
+                                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                                    for row in &self.match_preview { ui.monospace(&row.value); }
+                                });
+                            }
                         });
                     }
                     Page::Monitoring => {
