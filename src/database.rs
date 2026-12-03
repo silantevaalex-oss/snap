@@ -92,7 +92,11 @@ impl Database {
         }
         if schema_version < 4 {
             conn.execute_batch(
-                "CREATE UNIQUE INDEX IF NOT EXISTS uq_import_errors_source_record_message
+                "DELETE FROM import_errors
+                   WHERE id NOT IN (
+                     SELECT MIN(id) FROM import_errors GROUP BY source_id,record_no,message
+                   );
+                 CREATE UNIQUE INDEX IF NOT EXISTS uq_import_errors_source_record_message
                    ON import_errors(source_id,record_no,message);
                  PRAGMA user_version=4;"
             )?;
