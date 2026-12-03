@@ -52,13 +52,15 @@ impl Database {
         let schema_version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if schema_version < 2 {
             conn.execute_batch(
-                "DELETE FROM records
+                "BEGIN IMMEDIATE;
+                 DELETE FROM records
                    WHERE id NOT IN (SELECT MIN(id) FROM records GROUP BY source_id, value);
                  CREATE UNIQUE INDEX IF NOT EXISTS uq_records_source_value ON records(source_id, value);
                  UPDATE sources SET record_count = (
                    SELECT COUNT(*) FROM records WHERE records.source_id = sources.id
                  );
-                 PRAGMA user_version=2;"
+                 PRAGMA user_version=2;
+                 COMMIT;"
             )?;
         }
         // The unique (source_id, value) index already serves source-scoped
