@@ -68,3 +68,8 @@
 - Validated source IDs and export paths before matching/export; export parent directories are created when needed.
 - Unified live output/logging for offline preparation and made offline preparation run locked release tests and a locked release build.
 - Added an executable regression test for the actual PowerShell live runner and removed the duplicate post-build log replay.
+
+- Corrected release archive layout and checksum generation: portable ZIP contents are rooted correctly; packaging errors fail the build; SHA256SUMS is ASCII and hashes only release artifacts.
+- Preserved previous release outputs when the build-script preflight fails.
+- Made post-import SQLite optimization best-effort so maintenance failure cannot misreport committed import data as rolled back.
+- Enforced consistent CSV/TSV record widths and added malformed-row regression coverage.
