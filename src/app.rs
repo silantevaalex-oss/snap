@@ -1,8 +1,8 @@
 use eframe::egui;
-use std::{path::PathBuf, sync::{Arc,Mutex}, thread};
+use std::{path::PathBuf, sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}}, thread, time::Instant};
 use crossbeam_channel::{bounded,Receiver};
 
-use crate::{database::Database, importer, matching, model::{ImportStats,SourceInfo}};
+use crate::{database::Database, discovery::{discover_known_sources, DiscoveredFile}, importer, matching, diagnostics, model::{ImportStats,SourceInfo,MatchRow}};
 
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Page{Overview,Import,Matching,Results,Monitoring,Journal,Settings}
@@ -21,6 +21,7 @@ pub struct SnapshotApp{
     source_name:String,
     db:Option<Database>,
     sources:Vec<SourceInfo>,
+    discovered_files:Vec<DiscoveredFile>,
     left_id:String,
     right_id:String,
     match_count:Option<u64>,
@@ -28,30 +29,94 @@ pub struct SnapshotApp{
     import_rx:Option<Receiver<Result<ImportStats,String>>>,
     import_stats:Arc<Mutex<ImportStats>>,
     export_path:String,
+    diagnostic_report:String,
+    match_preview:Vec<MatchRow>,
+    journal_entries:Vec<String>,
+    import_cancel:Arc<AtomicBool>,
+    import_started:Option<Instant>,
 }
 impl SnapshotApp{
     pub fn new(_cc:&eframe::CreationContext<'_>)->Self{
-        let data_dir=std::env::var("SNAPSHOT_DATA_DIR").unwrap_or_else(|_|"D:\\SnapshotData".into());
+        let settings_path=std::env::current_exe().ok().and_then(|p|p.parent().map(|d|d.join("snapshot.settings")));
+        let configured=settings_path.as_ref().and_then(|p|std::fs::read_to_string(p).ok()).map(|s|s.trim().to_string()).filter(|s|!s.is_empty());
+        let data_dir=std::env::var("SNAPSHOT_DATA_DIR").ok().or(configured).unwrap_or_else(||"D:\\SnapshotData".into());
         let db_path=PathBuf::from(&data_dir).join("snapshot.sqlite");
         let (db,status)=match Database::open(&db_path){Ok(d)=>(Some(d),"База данных готова".into()),Err(e)=>(None,format!("Ошибка БД: {e}"))};
-        let mut app=Self{page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),db,sources:vec![],
+        let discovered_files=discover_known_sources(std::path::Path::new("D:\\baza")).unwrap_or_default();
+        let mut app=Self{page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),db,sources:vec![],discovered_files,
             left_id:String::new(),right_id:String::new(),match_count:None,status,import_rx:None,
-            import_stats:Arc::new(Mutex::new(ImportStats::default())),export_path:"D:\\SnapshotData\\matches.csv".into()};
+            import_stats:Arc::new(Mutex::new(ImportStats::default())),export_path:"D:\\SnapshotData\\matches.csv".into(),diagnostic_report:String::new(),match_preview:vec![],journal_entries:vec![],import_cancel:Arc::new(AtomicBool::new(false)),import_started:None};
         app.refresh_sources(); app
+    }
+    fn refresh_discovery(&mut self){
+        self.discovered_files=discover_known_sources(std::path::Path::new("D:\\baza")).unwrap_or_default();
     }
     fn refresh_sources(&mut self){
         if let Some(db)=&self.db{if let Ok(s)=db.sources(){self.sources=s;}}
+    }
+    fn change_data_dir(&mut self, path: PathBuf) {
+        if self.import_rx.is_some() { self.status="Нельзя менять каталог во время импорта".into(); return; }
+        if let Err(e)=std::fs::create_dir_all(&path) { self.status=format!("Не удалось создать каталог: {e}"); return; }
+        match Database::open(&path.join("snapshot.sqlite")) {
+            Ok(db) => {
+                self.db=Some(db);
+                self.data_dir=path.display().to_string();
+                self.export_path=PathBuf::from(&self.data_dir).join("matches.csv").display().to_string();
+                if let Ok(exe)=std::env::current_exe() {
+                    if let Some(parent)=exe.parent() {
+                        let _=std::fs::write(parent.join("snapshot.settings"),&self.data_dir);
+                    }
+                }
+                self.refresh_sources();
+                self.status="Каталог данных изменён".into();
+            }
+            Err(e)=>self.status=format!("Ошибка открытия базы в новом каталоге: {e}"),
+        }
+    }
+    fn export_matches_with(&mut self, format: &str) {
+        let parsed = self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
+        let mut path = PathBuf::from(self.export_path.trim());
+        let extension = match format { "jsonl" => "jsonl", "txt" => "txt", _ => "csv" };
+        path.set_extension(extension);
+        let result = match (parsed, self.db.as_ref()) {
+            (Some((left,right)), Some(db)) if left != right => {
+                let exported = match format {
+                    "jsonl" => matching::export_matches_jsonl(&db.conn,left,right,&path),
+                    "txt" => matching::export_matches_txt(&db.conn,left,right,&path),
+                    _ => matching::export_matches(&db.conn,left,right,&path),
+                };
+                exported.map(|n| format!("Экспортировано {format}: {n} · {}",path.display()))
+            }
+            _ => Err(anyhow::anyhow!("Укажите два разных корректных ID источников")),
+        };
+        self.status = result.unwrap_or_else(|e| format!("Ошибка экспорта: {e}"));
     }
     fn start_import(&mut self){
         let Some(db)=self.db.take() else {self.status="База данных недоступна".into();return};
         let db_path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
         let path=PathBuf::from(self.file_path.trim());
         if !path.is_file(){self.status="Выберите существующий файл".into();self.db=Some(db);return}
+        let input_size=std::fs::metadata(&path).map(|m|m.len()).unwrap_or(0);
+        let compressed=path.file_name().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase().ends_with(".gz");
+        let required=if compressed {1024u64*1024*1024} else {input_size.saturating_mul(3).saturating_add(512u64*1024*1024)};
+        let available=fs2::available_space(PathBuf::from(&self.data_dir).as_path()).unwrap_or(0);
+        if available<required {
+            self.status=format!("Недостаточно места на диске: свободно {} MiB, предварительно требуется {} MiB",available/1024/1024,required/1024/1024);
+            self.db=Some(db);
+            return;
+        }
         let name=if self.source_name.trim().is_empty(){path.file_name().unwrap_or_default().to_string_lossy().to_string()}else{self.source_name.clone()};
-        let (tx,rx)=bounded(1); self.import_rx=Some(rx); self.status="Импорт выполняется в фоновом потоке".into();
+        let (tx,rx)=bounded(1);
+        self.import_rx=Some(rx);
+        self.import_stats=Arc::new(Mutex::new(ImportStats::default()));
+        let progress=Arc::clone(&self.import_stats);
+        self.import_cancel.store(false,Ordering::Relaxed);
+        self.import_started=Some(Instant::now());
+        let cancel=Arc::clone(&self.import_cancel);
+        self.status="Импорт выполняется в фоновом потоке".into();
         thread::spawn(move||{
             drop(db);
-            let result=Database::open(&db_path).and_then(|mut d|importer::import_file(&mut d,&path,&name))
+            let result=Database::open(&db_path).and_then(|mut d|importer::import_file_with_progress(&mut d,&path,&name,progress,cancel))
                 .map_err(|e|e.to_string());
             let _=tx.send(result);
         });
@@ -61,7 +126,11 @@ impl eframe::App for SnapshotApp{
     fn update(&mut self,ctx:&egui::Context,_frame:&mut eframe::Frame){
         if let Some(rx)=&self.import_rx{
             if let Ok(result)=rx.try_recv(){
-                self.status=match result{Ok(s)=>format!("Импорт завершён: прочитано {}, добавлено {}, дубликатов {}, ошибок {}",s.records_read,s.records_inserted,s.duplicates,s.errors),Err(e)=>format!("Ошибка импорта: {e}")};
+                self.status=match result{
+                    Ok(s)=>format!("Импорт завершён: прочитано {}, добавлено {}, дубликатов {}, ошибок {}",s.records_read,s.records_inserted,s.duplicates,s.errors),
+                    Err(e) if e.contains("import cancelled by user") => "Импорт отменён; частичный источник удалён".into(),
+                    Err(e)=>format!("Ошибка импорта: {e}")
+                };
                 self.import_rx=None;
                 if let Ok(db)=Database::open(&PathBuf::from(&self.data_dir).join("snapshot.sqlite")){self.db=Some(db);}
                 self.refresh_sources();
@@ -93,10 +162,39 @@ impl eframe::App for SnapshotApp{
                 Page::Import=>{
                     ui.heading("Импорт данных");
                     ui.label("Файл CSV / TSV / JSONL / TXT / HEX / BIN, в том числе GZIP");
-                    ui.horizontal(|ui|{ui.text_edit_singleline(&mut self.file_path);if ui.button("Выбрать файл…").clicked(){
-                        if let Some(p)=rfd::FileDialog::new().pick_file(){self.file_path=p.display().to_string();}
-                    }});
+                    ui.horizontal(|ui|{
+                        ui.label("Автообнаружение D:\\baza");
+                        if ui.button("Обновить список").clicked(){self.refresh_discovery();}
+                    });
+                    for file in self.discovered_files.clone(){
+                        ui.horizontal(|ui|{
+                            if ui.button("Проверить").clicked(){self.file_path=file.path.display().to_string();self.diagnostic_report.clear();}
+                            if file.supported && ui.button("Выбрать").clicked(){self.file_path=file.path.display().to_string();self.diagnostic_report.clear();}
+                            ui.label(format!("{} · {} байт · {}",file.name,file.size_bytes,file.note));
+                        });
+                    }
+                    ui.horizontal(|ui|{
+                        if ui.text_edit_singleline(&mut self.file_path).changed(){self.diagnostic_report.clear();}
+                        if ui.button("Выбрать файл…").clicked(){
+                            if let Some(p)=rfd::FileDialog::new().pick_file(){self.file_path=p.display().to_string();self.diagnostic_report.clear();}
+                        }
+                    });
                     ui.horizontal(|ui|{ui.label("Имя источника");ui.text_edit_singleline(&mut self.source_name);});
+                    if ui.button("Диагностика файла перед импортом").clicked() {
+                        self.diagnostic_report = match diagnostics::inspect_file(&PathBuf::from(self.file_path.trim())) {
+                            Ok(d) => format!(
+                                "Формат: {}\nРазмер: {} байт\nGZIP: {}\nРазделитель: {}\nЗаголовки: {}\nСтрок образца: {}\nВалидных адресов: {}\nOpaque20: {}\nОшибок образца: {}\n{}",
+                                d.detected_format, d.physical_bytes, d.gzip, d.delimiter,
+                                d.headers.join(", "), d.sample_rows, d.valid_address_samples,
+                                d.opaque20_samples, d.invalid_samples, d.notes.join("; ")
+                            ),
+                            Err(e) => format!("Ошибка диагностики: {e}")
+                        };
+                    }
+                    if !self.diagnostic_report.is_empty() {
+                        ui.separator();
+                        ui.label(&self.diagnostic_report);
+                    }
                     if ui.button("Начать импорт").clicked() && self.import_rx.is_none(){self.start_import();}
                     ui.separator(); ui.label(&self.status);
                 },
@@ -107,37 +205,80 @@ impl eframe::App for SnapshotApp{
                     if ui.button("Найти точные совпадения").clicked(){
                         let parsed=self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
                         self.match_count=parsed.and_then(|(a,b)|self.db.as_ref().and_then(|d|matching::count_matches(&d.conn,a,b).ok()));
+                        self.match_preview=parsed.and_then(|(a,b)|self.db.as_ref().and_then(|d|matching::sample_matches(&d.conn,a,b,50).ok())).unwrap_or_default();
                         self.status=if self.match_count.is_some(){"Сопоставление завершено".into()}else{"Проверьте ID источников или состояние базы".into()};
                     }
                     if let Some(n)=self.match_count{ui.strong(format!("Уникальных совпадений: {n}"));}
+                    egui::ScrollArea::vertical().max_height(360.0).show(ui,|ui|{
+                        for row in &self.match_preview { ui.monospace(&row.value); }
+                    });
                 },
                 Page::Results=>{
                     ui.heading("Результаты");
                     ui.label("Экспортируйте точные совпадения между выбранными источниками.");
                     ui.text_edit_singleline(&mut self.export_path);
-                    if ui.button("Экспортировать CSV").clicked(){
-                        let parsed=self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
-                        self.status=match (parsed,&self.db){
-                            (Some((a,b)),Some(db))=>match matching::export_matches(&db.conn,a,b,&PathBuf::from(&self.export_path)){Ok(n)=>format!("Экспортировано строк: {n}"),Err(e)=>format!("Ошибка экспорта: {e}")},
-                            _=>"Укажите корректные ID источников".into()
-                        };
-                    }
+                    ui.horizontal(|ui|{
+                        if ui.button("CSV").clicked() {
+                            self.export_matches_with("csv");
+                        }
+                        if ui.button("JSONL").clicked() {
+                            self.export_matches_with("jsonl");
+                        }
+                        if ui.button("TXT").clicked() {
+                            self.export_matches_with("txt");
+                        }
+                    });
                     ui.label(&self.status);
                 },
                 Page::Monitoring=>{
                     ui.heading("Мониторинг");
                     ui.label("Импорт выполняется в отдельном потоке; интерфейс остаётся отзывчивым.");
+                    if self.import_rx.is_some() && ui.button("Отменить импорт").clicked() {
+                        self.import_cancel.store(true,Ordering::Relaxed);
+                    }
+                    if let Ok(stats)=self.import_stats.lock() {
+                        ui.label(format!("Прочитано: {} / {} байт",stats.bytes_read,stats.bytes_total));
+                        if let Some(started)=self.import_started {
+                            let elapsed=started.elapsed().as_secs_f64().max(0.001);
+                            let mbps=stats.bytes_read as f64/1024.0/1024.0/elapsed;
+                            ui.label(format!("Скорость чтения: {:.2} MiB/s · прошло: {:.0} сек.",mbps,elapsed));
+                            if stats.bytes_total>stats.bytes_read && stats.bytes_read>0 {
+                                let rate=stats.bytes_read as f64/elapsed;
+                                let eta=(stats.bytes_total-stats.bytes_read) as f64/rate.max(1.0);
+                                ui.label(format!("Оценка до конца чтения: {:.0} сек.",eta));
+                            }
+                        }
+                        ui.label(format!("Строк: {} · добавлено: {} · дубликатов: {} · ошибок: {}",
+                            stats.records_read,stats.records_inserted,stats.duplicates,stats.errors));
+                        let fraction=if stats.bytes_total>0 {(stats.bytes_read as f32/stats.bytes_total as f32).clamp(0.0,1.0)} else {0.0};
+                        ui.add(egui::ProgressBar::new(fraction).show_percentage());
+                        ui.label(&stats.message);
+                    }
                     ui.label(&self.status);
                 },
                 Page::Journal=>{
-                    ui.heading("Журнал");
+                    ui.heading("Журнал ошибок импорта");
+                    if ui.button("Обновить журнал").clicked() {
+                        self.journal_entries = self.db.as_ref().and_then(|d|d.recent_errors(500).ok())
+                            .unwrap_or_default().into_iter()
+                            .map(|(source,no,message)|format!("{source} · запись {no} · {message}")).collect();
+                    }
+                    egui::ScrollArea::vertical().show(ui,|ui|{
+                        for entry in &self.journal_entries { ui.label(entry); }
+                    });
                     ui.label(&self.status);
-                    ui.label("Детальные записи ошибок импорта хранятся в SQLite import_errors.");
                 },
                 Page::Settings=>{
                     ui.heading("Настройки");
-                    ui.label("Каталог данных задаётся переменной SNAPSHOT_DATA_DIR.");
+                    ui.label("Каталог базы, временных файлов и экспортов:");
                     ui.label(&self.data_dir);
+                    let free=fs2::available_space(PathBuf::from(&self.data_dir).as_path()).unwrap_or(0);
+                    ui.label(format!("Свободно на диске: {} GiB",free/1024/1024/1024));
+                    ui.label("Проверка перед импортом: минимум 1 GiB для GZIP; для обычных файлов — 3× размер файла + 512 MiB.");
+                    if ui.button("Выбрать каталог данных…").clicked() {
+                        if let Some(path)=rfd::FileDialog::new().pick_folder() { self.change_data_dir(path); }
+                    }
+                    ui.label("Настройка сохраняется рядом с EXE в snapshot.settings; переменная SNAPSHOT_DATA_DIR имеет приоритет.");
                     ui.label("Рекомендуемый путь для этой конфигурации: D:\\SnapshotData");
                     ui.label("SQLite: WAL · synchronous=NORMAL · cache_size=64 MiB.");
                 }

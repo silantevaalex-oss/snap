@@ -43,3 +43,43 @@ pub fn sample_matches(conn:&Connection,left:i64,right:i64,limit:usize)->Result<V
     for v in values?{out.push(MatchRow{value:v?,left_source:left,right_source:right})}
     Ok(out)
 }
+
+pub fn export_matches_jsonl(conn:&Connection,left:i64,right:i64,path:&Path)->Result<u64>{
+    let mut stmt=conn.prepare(
+        "SELECT DISTINCT a.value FROM records a JOIN records b ON b.value=a.value
+         WHERE a.source_id=?1 AND b.source_id=?2 ORDER BY a.value"
+    )?;
+    let mut rows=stmt.query(params![left,right])?;
+    let file=std::fs::File::create(path)?;
+    let mut writer=std::io::BufWriter::new(file);
+    let mut count=0;
+    while let Some(row)=rows.next()?{
+        let value:String=row.get(0)?;
+        serde_json::to_writer(&mut writer,&serde_json::json!({"address":value,"left_source_id":left,"right_source_id":right}))?;
+        use std::io::Write;
+        writer.write_all(b"\n")?;
+        count+=1;
+    }
+    use std::io::Write;
+    writer.flush()?;
+    Ok(count)
+}
+
+pub fn export_matches_txt(conn:&Connection,left:i64,right:i64,path:&Path)->Result<u64>{
+    let mut stmt=conn.prepare(
+        "SELECT DISTINCT a.value FROM records a JOIN records b ON b.value=a.value
+         WHERE a.source_id=?1 AND b.source_id=?2 ORDER BY a.value"
+    )?;
+    let mut rows=stmt.query(params![left,right])?;
+    let file=std::fs::File::create(path)?;
+    let mut writer=std::io::BufWriter::new(file);
+    let mut count=0;
+    use std::io::Write;
+    while let Some(row)=rows.next()?{
+        let value:String=row.get(0)?;
+        writeln!(writer,"{value}")?;
+        count+=1;
+    }
+    writer.flush()?;
+    Ok(count)
+}

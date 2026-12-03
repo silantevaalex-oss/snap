@@ -1,21 +1,25 @@
 [package]
 name = "snapshot"
-version = "1.0.0"
-edition = "2021"
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.95"
 description = "Streaming Bitcoin dataset importer and exact matcher"
 license = "MIT"
 
 [dependencies]
-anyhow = "1"
-thiserror = "2"
-rusqlite = { version = "0.37", features = ["bundled"] }
-flate2 = "1"
-csv = "1"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+anyhow = "1.0"
+thiserror = "2.0"
+rusqlite = { version = "0.38", features = ["bundled"] }
+flate2 = "1.1"
+csv = "1.4"
+hex = "0.4"
+bitcoin = "0.32"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 crossbeam-channel = "0.5"
-eframe = "0.31"
+eframe = "0.38"
 rfd = "0.15"
+fs2 = "0.4"
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,68 +1,101 @@
-# Snapshot 1.0
+# Snapshot 2.0
 
-Snapshot is a Windows x64 desktop application for importing user-provided datasets,
-normalizing supported records, building a local SQLite index, and performing exact
-set-to-set matching. It does not generate, guess, or brute-force private keys.
+Snapshot is a Windows x64 desktop application for streaming import, local indexing,
+and exact comparison of user-provided datasets. It does not generate, guess, or
+brute-force private keys and does not require Bitcoin Core.
 
 ## Current implementation
 
-- Rust desktop shell with seven navigation sections.
-- SQLite database in a user-selected data directory.
-- Streaming CSV/TSV, JSONL, TXT, HEX and fixed-width BIN import.
-- GZIP decompression as a stream (detected by file magic, not just extension).
-- Batched SQLite writes, one writer, WAL, bounded import batches.
-- Import counters and bounded error messages stored in SQLite.
-- Exact normalized-string matching with SQL indexes.
-- CSV export of exact matches.
-- Basic unit/integration tests for normalization, formats, duplicates and exact matching.
+- Rust desktop application using eframe/egui.
+- SQLite database stored in a user-selected data directory (default: `D:\\SnapshotData`).
+- Streaming CSV/TSV, JSONL, TXT, HEX and fixed-width 20-byte BIN import.
+- GZIP decompression as a stream, detected by gzip magic bytes.
+- Batched SQLite writes, WAL, prepared statements and bounded import batches.
+- Import counters, duplicate counts and bounded error messages stored in SQLite.
+- Exact indexed matching between imported sources.
+- CSV export of unique exact matches.
+- Tests for normalization, exact matching, duplicate handling, and exclusion of metadata/WIF
+  fields from JSONL and CSV address indexes.
 
-## Build on Windows 10/11 x64
+## Address-field safety
 
-Install the stable Rust toolchain and the Visual Studio C++ Build Tools workload
-(Desktop development with C++), then run:
+Only the following fields are indexed from JSONL and header-based CSV/TSV:
 
-```powershell
-cargo test
-cargo build --release
-```
+- `address`
+- `legacy`
+- `legacy_uncompressed`
+- `nested_segwit`
+- `native_segwit`
 
-The executable is `target\release\snapshot.exe`.
+The following fields are never treated as addresses: `local_id`, `value`,
+`priv_hex`, `wif_compressed`, `wif_uncompressed`, and `wif`.
+They are metadata or private-key material and are excluded from the searchable index.
 
-## First launch
+TXT imports only checksum-valid Base58Check P2PKH addresses (mainnet and test-family
+version prefixes). HEX imports exactly 40 hexadecimal characters per line as opaque
+20-byte values, namespaced separately from Bitcoin addresses. BIN imports fixed-width
+20-byte records as opaque hexadecimal values. Opaque 20-byte records are not assumed
+to be HASH160 or valid Bitcoin addresses. Arbitrary text and invalid address checksums
+are rejected.
 
-Choose a data folder on D: (recommended: `D:\SnapshotData`). Choose an input file
-and import it. For comparisons, import each dataset as a separate source, then use
-the Matching page to compare two source IDs.
-
-## Supported input interpretation
-
-- CSV/TSV: header-based. Recognized fields include `address`, `value`, `legacy`,
-  `legacy_uncompressed`, `nested_segwit`, `native_segwit`, `wif`, `balance`.
-  Address-like fields become searchable values. `balance` is preserved as raw source
-  text and is not assigned an assumed unit.
-- JSONL: extracts known string fields from each JSON object.
-- TXT: one trimmed non-empty value per line.
-- HEX: one 40-character hex record per line is treated as an opaque 20-byte value.
-- BIN: fixed 20-byte records, stored as opaque hex values.
-- GZIP: detected from gzip magic bytes and streamed through a decoder.
-
-Unknown binary formats are not interpreted as Bitcoin addresses. In particular,
-opaque 20-byte records are not assumed to be HASH160.
+CSV/TSV imports only the address fields listed above. A file with no supported address
+column is rejected instead of silently indexing arbitrary columns. The `value` column
+is not an address column; source-specific numeric balances are not assigned assumed
+units.
 
 ## Accuracy model
 
-Matching is exact after conservative normalization (trim whitespace; lowercase only
-hex strings). Bitcoin addresses remain case-sensitive. No fuzzy matching is performed.
-A match is only reported when the normalized values are equal in SQLite.
+Matching is exact after validation and conservative normalization. Base58Check and
+SegWit addresses are parsed with checksum validation and normalized by the Bitcoin parser; Base58 address text remains case-sensitive.
+Opaque 20-byte hex values are lowercased and stored with a separate `opaque20:` namespace,
+so they cannot collide with address strings. No fuzzy matching is performed.
 
-## Important limitations of this initial source package
+## Build on Windows 10/11 x64
 
-This is a clean first implementation, not a claim of a tested production release.
-The build and tests must be run on the target Windows machine before distributing it.
-Large-file performance must be benchmarked on the actual D: drive and target laptop.
-The database records the last committed record number as a checkpoint marker, but
-automatic resume from that marker is not yet implemented. GZIP random seeking is not
-implemented; a future resume implementation must replay the stream safely.
-The current UI is deliberately compact. Live per-stage throughput charts, cancellation,
-full resume orchestration, and richer result browsing are not yet implemented in this
-initial source package and must not be treated as completed features.
+Install the stable Rust MSVC toolchain and Visual Studio Build Tools workload
+**Desktop development with C++**, then run `BUILD.bat`. It creates Cargo.lock if absent,
+checks formatting, runs release tests, builds the executable, and stages release archives.
+The executable is `dist\\snapshot.exe` after a successful build. No Windows build or
+test result is claimed until the script has actually completed on Windows.
+
+## First launch
+
+Choose a data folder on D: (recommended: `D:\\SnapshotData`). Choose an input file
+and import it. For comparisons, import each dataset as a separate source, then use
+the Matching page to compare two source IDs.
+
+## Remaining engineering work
+
+The current source is an in-progress implementation, not a production-verified release. The Import page discovers only the five approved filenames in `D:\\baza`, verifies the GZIP signature and never imports automatically. The pre-import inspector samples up to 2 MiB, reports real CSV/TSV headers and candidate formats, and counts valid address, opaque20 and invalid samples. Unverified HEX/TXT/Blockchair/BIN/BLF discovery candidates remain disabled until their complete source-specific rules are confirmed. GZIP header probing preserves the full stream. Address imports validate checksums; opaque20 values are namespaced separately. Unknown extensions and delimited files without approved address columns are rejected. Fatal errors and user cancellation roll back the incomplete source. Progress snapshots are shown in Monitoring, matching previews up to 50 values, and results export as CSV/JSONL/TXT.
+
+Durable resume after interruption, safe checkpoint/offset recovery (including GZIP replay), free-disk checks, configurable resource limits, full benchmark coverage, complete offline dependency packaging and Windows release verification remain outstanding. The offline preparation script is provided, but the vendor bundle and Cargo.lock are generated on a Windows machine with Rust. Performance must be measured on the target D: drive before throughput claims are made.
+
+Large-file performance must be benchmarked on the target D: drive and laptop before
+making throughput claims.
+
+
+## Full Snapshot 2.0 specification
+
+The complete product, architecture, import-safety, performance, recovery, testing, and offline-release requirements are recorded in [SNAPSHOT_2.0_SPEC.md](SNAPSHOT_2.0_SPEC.md). This specification describes the target; it does not imply that every item is already implemented.
+
+## Diagnostics, matching and exports
+
+The Import page can inspect a bounded 2 MiB sample before starting an import. It reports detected candidate format, GZIP signature, CSV/TSV delimiter and headers, and sample counts for valid addresses, opaque20 values and invalid rows. This is sample-based diagnostics, not a full-file certification; opaque BIN and BLF remain blocked.
+
+Within each source, exact duplicate normalized values are deduplicated by a unique SQLite index. Existing duplicate rows are collapsed during database open and source counters are recalculated. The Matching page shows up to 50 exact matches. Results can be streamed to CSV, JSONL or TXT. The Journal page can display the latest 500 import errors.
+
+## Windows build
+
+Requirements: Windows 10/11 x64, Rust stable MSVC toolchain, and Visual Studio Build Tools with the C++ build tools/Windows SDK. Run `BUILD.bat`: it creates Cargo.lock if absent, checks formatting, runs release tests, builds the executable, and creates source/portable archives plus SHA-256 checksums. On a machine with vendored dependencies and `.cargo/config.toml`, Cargo runs offline.
+
+To prepare dependencies for an offline machine, run `prepare_offline.bat` once on an internet-connected Windows machine with Rust installed. Keep `Cargo.lock`, `vendor/` and `.cargo/config.toml` together. Copy the project folder to the offline PC and run `BUILD.bat`. A clean PC still needs the Rust MSVC compiler and Windows SDK; dependency vendoring does not bundle a compiler.
+
+## Live import control and storage location
+
+The Monitoring page receives periodic progress snapshots with physical bytes read, total input bytes, parsed records, inserted rows, duplicates and errors. Import runs on a worker thread. The user can request cancellation; cancellation is cooperative at input-record/chunk boundaries and deletes the incomplete source so partial data is not mistaken for a finished import. This is rollback-on-cancel, not resumable import.
+
+The Settings page lets the user choose the data directory. The choice is persisted in `snapshot.settings` beside the executable; `SNAPSHOT_DATA_DIR` overrides it. The default remains `D:\SnapshotData`.
+
+The importer caps individual TXT/HEX/JSONL lines at 8 MiB without allowing an oversized line to grow memory without bound. A disk-space preflight checks the selected data volume before import; the estimate is conservative for plain files and only a minimum reserve for compressed input, whose expansion ratio cannot be known from its compressed size.
+
+The Windows scripts set a project-local `.cargo-home` by default so downloaded Rust crate caches stay beside the project (for example on D:) rather than filling the Windows system drive. An explicitly preconfigured CARGO_HOME is respected.

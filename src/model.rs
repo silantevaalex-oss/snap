@@ -8,6 +8,7 @@ pub struct ImportStats {
     pub duplicates: u64,
     pub errors: u64,
     pub bytes_read: u64,
+    pub bytes_total: u64,
     pub finished: bool,
     pub message: String,
 }

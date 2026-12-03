@@ -1,9 +1,48 @@
 # Changelog
 
-## 1.0.0 - initial clean implementation
-- Created a new Rust project, independent of Sledopyt.
-- Added streaming import for CSV, TSV, JSONL, TXT, 40-char HEX and fixed 20-byte BIN.
+## 2.0.0 - hardening in progress
+- Restricted JSONL and CSV/TSV indexing to explicit address fields only.
+- Excluded `value`, `local_id`, private-key fields, and WIF fields from address indexing.
+- Added regression tests for JSONL and CSV metadata/private-material exclusion.
+- Open input files before creating source records, avoiding empty database sources on missing-file errors.
+- Upgraded eframe and rusqlite and declared the previously missing `hex` dependency.
+- Improved the Windows build script with toolchain checks, formatting/tests, and executable staging.
+- Added a safe `D:\\baza` discovery list for the five approved filenames; discovery checks GZIP magic and never imports automatically.
+- Disabled automatic selection of unverified BLF and BIN candidates.
+- Rejected unknown file extensions instead of silently importing them as text.
+- Added source-level rollback for fatal import failures and files with no approved address columns.
+- Fixed GZIP detection so the two-byte signature is inspected without consuming the decoder header.
+- Count physical input bytes consistently for compressed and uncompressed imports.
+- Added a regression test ensuring unknown formats do not create source records.
+- Rewrote README to distinguish implemented behavior from unfinished release requirements.
+
+## 1.0.0 - initial implementation
+- Created a Rust desktop application with seven navigation sections.
+- Added streaming import for CSV, TSV, JSONL, TXT, 40-character HEX and fixed 20-byte BIN.
 - Added gzip magic detection and streaming decompression.
-- Added SQLite schema, WAL, batched inserts and exact indexed matching.
-- Added compact seven-section desktop UI and CSV match export.
-- Added correctness-focused tests.
+- Added SQLite WAL, batched writes, exact indexed matching, and CSV export.
+- Added initial correctness tests.
+
+
+## Unreleased — address validation hardening
+
+- Validate Base58Check and SegWit checksums before indexing Bitcoin address fields.
+- Restrict TXT line imports to checksum-valid P2PKH address prefixes.
+- Store opaque 20-byte hex values under an `opaque20:` namespace so they cannot collide with Bitcoin addresses.
+- Disable auto-discovery selection for HEX, TXT and Blockchair candidates until source-specific diagnostics are complete.
+- Replace fake address test fixtures with checksum-valid Bitcoin addresses.
+
+- Added bounded pre-import diagnostics for JSONL, CSV/TSV, TXT, HEX, BIN and BLF candidates, including gzip sample inspection and real header reporting.
+- Added per-source exact-value deduplication migration and record-count repair.
+- Added match preview and streaming CSV/JSONL/TXT exports.
+- Added a recent import-error journal view.
+- Reject GZIP-labelled files without the GZIP magic signature.
+
+- Added periodic live import progress snapshots (physical bytes, totals, records, inserts, duplicates and errors).
+- Added cooperative cancellation; incomplete source data is rolled back on cancellation.
+- Added a persistent in-app data-directory selector with environment-variable override.
+- Added stable Rust toolchain channel configuration.
+
+- Added bounded line reading with an 8 MiB cap that drains oversized lines without unbounded allocation.
+- Added a free-space preflight for the selected data volume.
+- Added a Windows stable toolchain file and included it in the source archive.

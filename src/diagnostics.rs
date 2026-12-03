@@ -1,0 +1,135 @@
+use anyhow::{Context, Result};
+use flate2::read::MultiGzDecoder;
+use std::{fs::File, io::{BufRead, BufReader, Read}, path::Path};
+
+const SAMPLE_LIMIT: usize = 2 * 1024 * 1024;
+
+#[derive(Debug, Clone, Default)]
+pub struct FileDiagnostic {
+    pub path: String,
+    pub physical_bytes: u64,
+    pub gzip: bool,
+    pub detected_format: String,
+    pub delimiter: String,
+    pub headers: Vec<String>,
+    pub sample_rows: usize,
+    pub valid_address_samples: usize,
+    pub opaque20_samples: usize,
+    pub invalid_samples: usize,
+    pub notes: Vec<String>,
+}
+
+pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
+    let metadata = std::fs::metadata(path).with_context(|| format!("stat {}", path.display()))?;
+    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mut probe = BufReader::new(file);
+    let gzip = probe.fill_buf()?.starts_with(&[0x1f, 0x8b]);
+    let reader: Box<dyn Read> = if gzip { Box::new(MultiGzDecoder::new(probe)) } else { Box::new(probe) };
+    let mut sample = Vec::with_capacity(SAMPLE_LIMIT);
+    reader.take((SAMPLE_LIMIT + 1) as u64).read_to_end(&mut sample)?;
+    let truncated = sample.len() > SAMPLE_LIMIT;
+    sample.truncate(SAMPLE_LIMIT);
+    let text = String::from_utf8_lossy(&sample);
+    let first = text.lines().find(|line| !line.trim().is_empty()).unwrap_or("");
+    let file_name = path.file_name().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
+    let lower = file_name.strip_suffix(".gz").unwrap_or(&file_name).to_owned();
+    let mut result = FileDiagnostic {
+        path: path.display().to_string(),
+        physical_bytes: metadata.len(),
+        gzip,
+        detected_format: "Не определён".into(),
+        ..Default::default()
+    };
+    if truncated { result.notes.push("Проба ограничена 2 MiB; статистика относится только к образцу".into()); }
+    if gzip { result.notes.push("GZIP-сигнатура подтверждена; проверена только начальная часть потока".into()); }
+    if lower.ends_with(".jsonl") || lower.ends_with(".ndjson") || first.starts_with('{') {
+        result.detected_format = "JSONL-кандидат".into();
+        for line in text.lines().filter(|l| !l.trim().is_empty()).take(200) {
+            result.sample_rows += 1;
+            match serde_json::from_str::<serde_json::Value>(line) {
+                Ok(v) => {
+                    let mut found = false;
+                    if let Some(obj) = v.as_object() {
+                        for key in ["address","legacy","legacy_uncompressed","nested_segwit","native_segwit"] {
+                            if let Some(s) = obj.get(key).and_then(|x|x.as_str()) {
+                                found = true;
+                                if crate::normalize::normalize_address(s).is_some() { result.valid_address_samples += 1; }
+                                else { result.invalid_samples += 1; }
+                            }
+                        }
+                    }
+                    if !found { result.invalid_samples += 1; }
+                }
+                Err(_) => result.invalid_samples += 1,
+            }
+        }
+        result.notes.push("JSONL распознан по структуре образца; приватные ключи и metadata не индексируются".into());
+    } else if lower.ends_with(".csv") || lower.ends_with(".tsv") || first.contains(',') || first.contains('\t') {
+        let delimiter = if first.matches('\t').count() > first.matches(',').count() { b'\t' } else { b',' };
+        result.delimiter = if delimiter == b'\t' { "TAB".into() } else { "comma".into() };
+        result.detected_format = if delimiter == b'\t' { "TSV-кандидат".into() } else { "CSV-кандидат".into() };
+        let mut csv = csv::ReaderBuilder::new().delimiter(delimiter).flexible(true).from_reader(text.as_bytes());
+        if let Ok(headers) = csv.headers() {
+            result.headers = headers.iter().map(str::to_owned).collect();
+            let indexes: Vec<usize> = result.headers.iter().enumerate()
+                .filter(|(_,h)| ["address","legacy","legacy_uncompressed","nested_segwit","native_segwit"].contains(&h.trim().to_ascii_lowercase().as_str()))
+                .map(|(i,_)|i).collect();
+            for row in csv.records().take(200) {
+                if let Ok(row) = row {
+                    result.sample_rows += 1;
+                    for idx in &indexes {
+                        if let Some(value) = row.get(*idx) {
+                            if crate::normalize::normalize_address(value).is_some() { result.valid_address_samples += 1; }
+                            else if !value.trim().is_empty() { result.invalid_samples += 1; }
+                        }
+                    }
+                }
+            }
+        }
+        if result.headers.is_empty() { result.notes.push("Не удалось прочитать заголовки".into()); }
+        if !result.headers.iter().any(|h| ["address","legacy","legacy_uncompressed","nested_segwit","native_segwit"].contains(&h.trim().to_ascii_lowercase().as_str())) {
+            result.notes.push("Не найдены разрешённые адресные столбцы; импорт должен быть отклонён".into());
+        }
+    } else if lower.ends_with(".hex") {
+        result.detected_format = "HEX-кандидат (opaque20)".into();
+        for line in text.lines().take(200) {
+            if line.trim().is_empty() { continue; }
+            result.sample_rows += 1;
+            if crate::normalize::normalize_opaque20_hex(line).is_some() { result.opaque20_samples += 1; }
+            else { result.invalid_samples += 1; }
+        }
+        result.notes.push("40 hex-символов классифицируются только как opaque20, не как HASH160".into());
+    } else if lower.ends_with(".bin") {
+        result.detected_format = "BIN неизвестной структуры".into();
+        result.notes.push("Диагностика не подтверждает структуру записей; импорт заблокирован".into());
+    } else if lower.ends_with(".blf") {
+        result.detected_format = "BLF неизвестной структуры".into();
+        result.notes.push("Парсер BLF не реализован; импорт заблокирован".into());
+    } else if lower.ends_with(".txt") {
+        result.detected_format = "TXT / Base58Check P2PKH-кандидат".into();
+        for line in text.lines().take(200) {
+            if line.trim().is_empty() { continue; }
+            result.sample_rows += 1;
+            if crate::normalize::normalize_p2pkh(line).is_some() { result.valid_address_samples += 1; }
+            else { result.invalid_samples += 1; }
+        }
+        result.notes.push("В TXT принимаются только адреса P2PKH с корректной Base58Check и version byte".into());
+    } else {
+        result.notes.push("Формат не входит в безопасный список поддерживаемых типов".into());
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn inspects_jsonl_and_reports_valid_address_fields() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("sample.jsonl");
+        std::fs::write(&path, "{\"address\":\"1BoatSLRHtKNngkdXEeobR76b53LETtpyT\",\"value\":\"metadata\"}\n").unwrap();
+        let d=inspect_file(&path).unwrap();
+        assert_eq!(d.valid_address_samples,1);
+        assert_eq!(d.detected_format,"JSONL-кандидат");
+    }
+}

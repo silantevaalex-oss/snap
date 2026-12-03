@@ -51,7 +51,24 @@ impl Database {
                byte_offset INTEGER NOT NULL DEFAULT 0
              );"
         )?;
+        let schema_version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if schema_version < 2 {
+            conn.execute_batch(
+                "DELETE FROM records
+                   WHERE id NOT IN (SELECT MIN(id) FROM records GROUP BY source_id, value);
+                 CREATE UNIQUE INDEX IF NOT EXISTS uq_records_source_value ON records(source_id, value);
+                 UPDATE sources SET record_count = (
+                   SELECT COUNT(*) FROM records WHERE records.source_id = sources.id
+                 );
+                 PRAGMA user_version=2;"
+            )?;
+        }
         Ok(Self { conn })
+    }
+
+    pub fn delete_source(&mut self, source_id: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM sources WHERE id=?1", [source_id])?;
+        Ok(())
     }
 
     pub fn create_source(&mut self, name: &str, path: &str) -> Result<i64> {
@@ -101,6 +118,15 @@ impl Database {
 
     pub fn source_exists(&self, id: i64) -> Result<bool> {
         Ok(self.conn.query_row("SELECT 1 FROM sources WHERE id=?1", [id], |_| Ok(())).optional()?.is_some())
+    }
+
+    pub fn recent_errors(&self, limit: usize) -> Result<Vec<(String, i64, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT s.name,e.record_no,e.message FROM import_errors e
+             JOIN sources s ON s.id=e.source_id ORDER BY e.id DESC LIMIT ?1"
+        )?;
+        let rows = stmt.query_map([limit as i64], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     pub fn optimize(&self) -> Result<()> {
