@@ -52,7 +52,16 @@ impl SnapshotApp{
         self.discovered_files=discover_known_sources(std::path::Path::new("D:\\baza")).unwrap_or_default();
     }
     fn refresh_sources(&mut self){
-        if let Some(db)=&self.db{if let Ok(s)=db.sources(){self.sources=s;}}
+        match self.db.as_ref() {
+            Some(db) => match db.sources() {
+                Ok(sources) => self.sources = sources,
+                Err(error) => {
+                    self.sources.clear();
+                    self.status = format!("Не удалось обновить список источников: {error}");
+                }
+            },
+            None => self.sources.clear(),
+        }
     }
     fn change_data_dir(&mut self, path: PathBuf) {
         if self.import_rx.is_some() { self.status="Нельзя менять каталог во время импорта".into(); return; }
