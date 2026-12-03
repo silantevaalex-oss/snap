@@ -78,6 +78,17 @@ jobs:
           cargo bench --locked --bench system_load_bench
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Build offline dependency kit
+        if: success()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .cargo, dist/offline | Out-Null
+          cmd /c "cargo vendor --locked vendor > .cargo\config.toml"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path vendor)) { throw 'Cargo vendor directory was not created' }
+          Compress-Archive -Path Cargo.lock,vendor,.cargo\config.toml -DestinationPath dist/offline/snapshot-offline-deps.zip -CompressionLevel Optimal
+          if (-not (Test-Path dist/offline/snapshot-offline-deps.zip)) { throw 'Offline dependency ZIP was not created' }
+
       - name: Package CI executable
         if: success()
         shell: pwsh
@@ -86,6 +97,15 @@ jobs:
           Copy-Item target/release/snapshot.exe dist/ci/snapshot.exe
           Get-FileHash dist/ci/snapshot.exe -Algorithm SHA256 |
             Format-List | Out-File dist/ci/SHA256SUMS.txt -Encoding utf8
+
+      - name: Upload offline dependency kit
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-offline-dependencies
+          path: dist/offline/snapshot-offline-deps.zip
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload verified build
         if: success()
