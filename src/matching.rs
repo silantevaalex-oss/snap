@@ -155,3 +155,31 @@ pub fn export_matches_txt(conn:&Connection,left:i64,right:i64,path:&Path)->Resul
     guard.commit();
     Ok(count)
 }
+
+#[cfg(test)]
+mod result_page_tests {
+    use super::*;
+    use crate::database::Database;
+
+    #[test]
+    fn result_pages_filter_sort_and_limit_exact_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("results.sqlite")).unwrap();
+        let left = db.create_source("left", dir.path().join("left.txt").to_str().unwrap()).unwrap();
+        let right = db.create_source("right", dir.path().join("right.txt").to_str().unwrap()).unwrap();
+        db.add_one_for_test(left, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT", 1).unwrap();
+        db.add_one_for_test(left, "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy", 2).unwrap();
+        db.add_one_for_test(right, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT", 1).unwrap();
+        db.add_one_for_test(right, "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy", 2).unwrap();
+
+        let (count, rows) = page_matches(&db.conn, left, right, "Boat", false, 1, 0).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].value, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT");
+
+        let (count, rows) = page_matches(&db.conn, left, right, "", true, 1, 1).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].value, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT");
+    }
+}
