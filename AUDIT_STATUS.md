@@ -129,3 +129,24 @@ The complete tracked tree on `snapshot-2.0-hardening` was enumerated (26 files):
 - `build.bat` now probes `cargo metadata --locked` before compilation. If the lock is absent or inconsistent with `Cargo.toml`, it regenerates the lock (offline when the vendor configuration is active), then validates it again under `--locked` before formatting/tests/build.
 - The committed branch still does not contain `Cargo.lock`; the generated lock is local to the user's checkout and included in the source archive. A real Git checkout can commit it to pin the dependency graph.
 - This is a script-level correction; Windows execution after this change is still required.
+
+
+## Responsiveness and bounded-input hardening (2026-12-04)
+
+Committed to the working branch after the user's Windows runtime report:
+
+- Startup SQLite open/migration and known-source discovery now run on a worker; the window can render while startup is in progress.
+- Mandatory import diagnostics now run in the import worker rather than synchronously in the UI event handler. The separate synchronous diagnostic button was removed.
+- Exact-match count and preview now run in a worker and report results back through a bounded channel.
+- CSV/TSV import and diagnostic readers enforce an 8 MiB maximum record size.
+- SQLite temporary query storage changed from MEMORY to FILE to avoid unbounded in-memory temporary sort structures.
+- CSV import, matching, export and data-directory switching are guarded against overlapping operations that would compete for the same database.
+
+### Still not complete / not verified
+
+- Result export is now off the UI thread, but matching/export cancellation and durable operation recovery are not implemented.
+- Import completion still reopens SQLite and refreshes the source list from the UI thread; this should be moved into the worker result path.
+- The import implementation remains a single sequential reader/parser/writer worker, not the full bounded multi-stage pipeline required by the specification.
+- Durable replay/resume, source fingerprint/idempotency, continuous free-space guard, CPU/RAM caps, complete operation journal, full result filtering/sorting and safe metadata propagation remain open.
+- The visual UX redesign is not complete; the existing egui page structure still needs a coherent Windows-native workflow and a focused runtime usability pass.
+- Rust formatting, compile, unit/integration tests, Windows launch, minimize/restore interaction and large-file performance have not been run for these latest commits. Do not treat this branch as release-ready.
