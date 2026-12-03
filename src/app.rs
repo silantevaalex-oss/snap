@@ -351,14 +351,14 @@ impl eframe::App for SnapshotApp{
                 ui.heading(egui::RichText::new("SNAPSHOT").size(21.0).strong());
                 ui.label(egui::RichText::new("DATA WORKSPACE").small().color(egui::Color32::from_gray(145)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let color = if busy { egui::Color32::from_rgb(245, 190, 75) } else if ready { egui::Color32::from_rgb(80, 190, 135) } else { egui::Color32::GRAY };
+                    let color = if busy { egui::Color32::from_rgb(245, 190, 75) } else if ready { egui::Color32::from_rgb(80, 190, 135) } else { egui::Color32::from_gray(145) };
                     ui.label(egui::RichText::new(&self.status).color(color).small());
                 });
             });
         });
         egui::Panel::left("navigation").resizable(false).default_size(180.0).show(ui, |ui| {
             ui.add_space(12.0);
-            ui.label(egui::RichText::new("WORKSPACE").small().color(egui::Color32::GRAY));
+            ui.label(egui::RichText::new("WORKSPACE").small().color(egui::Color32::from_gray(145)));
             ui.add_space(8.0);
             for (page, label) in Page::all() {
                 if ui.selectable_label(self.page == page, format!("   {label}")).clicked() { self.page = page; }
@@ -370,7 +370,7 @@ impl eframe::App for SnapshotApp{
             ui.label(format!("{records} записей"));
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                 ui.separator();
-                ui.label(egui::RichText::new("SNAPSHOT 2.0 · LOCAL").small().color(egui::Color32::GRAY));
+                ui.label(egui::RichText::new("SNAPSHOT 2.0 · LOCAL").small().color(egui::Color32::from_gray(145)));
             });
         });
         egui::CentralPanel::default().show(ui, |ui| {
@@ -395,7 +395,7 @@ impl eframe::App for SnapshotApp{
                             for (i, col) in cols.iter_mut().enumerate() {
                                 egui::Frame::group(col.style()).show(col, |ui| {
                                     ui.set_min_height(76.0);
-                                    ui.label(egui::RichText::new(metrics[i].0).small().color(egui::Color32::GRAY));
+                                    ui.label(egui::RichText::new(metrics[i].0).small().color(egui::Color32::from_gray(145)));
                                     ui.heading(egui::RichText::new(&metrics[i].1).size(26.0));
                                 });
                             }
@@ -435,9 +435,9 @@ impl eframe::App for SnapshotApp{
                         ui.label("Формат проверяется автоматически в фоновом потоке до записи в индекс.");
                         ui.add_space(10.0);
                         egui::Frame::group(ui.style()).show(ui, |ui| {
-                            ui.label(egui::RichText::new("ШАГ 1 · ФАЙЛ").small().strong().color(egui::Color32::GRAY));
+                            ui.label(egui::RichText::new("ШАГ 1 · ФАЙЛ").small().strong().color(egui::Color32::from_gray(145)));
                             ui.horizontal(|ui| {
-                                ui.add(egui::TextEdit::singleline(&mut self.file_path).hint_text("Путь к CSV / TSV / JSONL / TXT / HEX").desired_width(f32::INFINITY));
+                                ui.add(egui::TextEdit::singleline(&mut self.file_path).hint_text("Путь к CSV / TSV / JSONL / TXT / HEX").desired_width(460.0));
                                 if ui.button("Обзор…").clicked() {
                                     if let Some(p) = rfd::FileDialog::new().pick_file() { self.file_path = p.display().to_string(); self.diagnostic_report.clear(); }
                                 }
@@ -447,7 +447,7 @@ impl eframe::App for SnapshotApp{
                                 ui.add(egui::TextEdit::singleline(&mut self.source_name).hint_text("Автоматически").desired_width(250.0));
                             });
                             ui.add_space(8.0);
-                            ui.label(egui::RichText::new("ШАГ 2 · ОБНАРУЖЕННЫЕ ФАЙЛЫ · D:\\baza").small().strong().color(egui::Color32::GRAY));
+                            ui.label(egui::RichText::new("ШАГ 2 · ОБНАРУЖЕННЫЕ ФАЙЛЫ · D:\\baza").small().strong().color(egui::Color32::from_gray(145)));
                             ui.horizontal(|ui| {
                                 if ui.button("Обновить список").clicked() { self.refresh_discovery(); }
                                 ui.label("Найденные файлы не импортируются без подтверждения.");
@@ -518,7 +518,7 @@ impl eframe::App for SnapshotApp{
                         ui.heading("Результаты сопоставления");
                         ui.add_space(8.0);
                         egui::Frame::group(ui.style()).show(ui, |ui| {
-                            ui.label(egui::RichText::new("ТОЧНЫХ СОВПАДЕНИЙ").small().color(egui::Color32::GRAY));
+                            ui.label(egui::RichText::new("ТОЧНЫХ СОВПАДЕНИЙ").small().color(egui::Color32::from_gray(145)));
                             ui.heading(egui::RichText::new(self.match_count.map(|n| n.to_string()).unwrap_or_else(|| "Ожидание результата…".into())).size(30.0));
                             ui.label(format!("A: {}    B: {}", source_label(&self.left_id), source_label(&self.right_id)));
                         });
@@ -559,7 +559,7 @@ impl eframe::App for SnapshotApp{
                                 let values = [("ПРОЧИТАНО",format!("{:.1} MiB",stats.bytes_read as f64/1048576.0)),
                                     ("СКОРОСТЬ",format!("{speed:.2} MiB/s")),("СТРОК",stats.records_read.to_string()),
                                     ("ДОБАВЛЕНО",stats.records_inserted.to_string())];
-                                for (i,col) in cols.iter_mut().enumerate() { col.label(egui::RichText::new(values[i].0).small().color(egui::Color32::GRAY)); col.heading(&values[i].1); }
+                                for (i,col) in cols.iter_mut().enumerate() { col.label(egui::RichText::new(values[i].0).small().color(egui::Color32::from_gray(145))); col.heading(&values[i].1); }
                             });
                             ui.label(format!("Дубликаты: {} · ошибки: {} · {}",stats.duplicates,stats.errors,stats.message));
                         });
