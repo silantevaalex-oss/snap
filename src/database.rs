@@ -151,7 +151,8 @@ impl Database {
         let mut stmt = self.conn.prepare("SELECT path FROM sources")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
         for source_path in rows {
-            if normalized_path_key(Path::new(&source_path?)) == target {
+            let source_path = source_path?;
+            if normalized_path_key(Path::new(source_path.as_str())) == target {
                 return Ok(true);
             }
         }
