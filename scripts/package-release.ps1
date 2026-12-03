@@ -36,7 +36,30 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $dist 'TEST_REPORT.txt') -PathType Leaf)) { throw 'TEST_REPORT.txt is missing' }
 
     $sourceZip = Join-Path $stageRoot 'snapshot-source.zip'
-    Compress-Archive -Path $sourceItems -DestinationPath $sourceZip -Force
+    $sourceStage = Join-Path $stageRoot 'source-staging'
+    New-Item -ItemType Directory -Path $sourceStage -Force | Out-Null
+    foreach ($item in $sourceItems) {
+        $sourcePath = Join-Path $Root $item
+        $targetPath = Join-Path $sourceStage $item
+        if (Test-Path -LiteralPath $sourcePath -PathType Container) {
+            Copy-Item -LiteralPath $sourcePath -Destination $targetPath -Recurse -Force
+        } else {
+            $targetParent = Split-Path -Parent $targetPath
+            if (-not (Test-Path -LiteralPath $targetParent)) { New-Item -ItemType Directory -Path $targetParent -Force | Out-Null }
+            Copy-Item -LiteralPath $sourcePath -Destination $targetPath -Force
+        }
+    }
+    [IO.Compression.ZipFile]::CreateFromDirectory(
+        $sourceStage, $sourceZip, [IO.Compression.CompressionLevel]::Optimal, $false
+    )
+    $sourceArchive = [IO.Compression.ZipFile]::OpenRead($sourceZip)
+    try {
+        $sourceEntries = @($sourceArchive.Entries | ForEach-Object { $_.FullName })
+        foreach ($requiredEntry in @('.gitignore', '.gitattributes', 'Cargo.toml', 'Cargo.lock', 'src/app.rs', 'tests/core_tests.rs')) {
+            if ($sourceEntries -notcontains $requiredEntry) { throw "Source archive is missing: $requiredEntry" }
+        }
+    }
+    finally { $sourceArchive.Dispose() }
 
     $stage = Join-Path $stageRoot 'portable-staging'
     $portableZip = Join-Path $stageRoot 'snapshot-portable.zip'
