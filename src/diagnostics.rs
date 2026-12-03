@@ -65,9 +65,10 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
     if gzip { result.notes.push("GZIP-сигнатура подтверждена; проверена только начальная часть потока".into()); }
     if lower.ends_with(".jsonl") || lower.ends_with(".ndjson") {
         result.detected_format = "JSONL-кандидат".into();
-        for line in text.lines().filter(|l| !l.trim().is_empty()).take(200) {
-            result.sample_rows += 1;
+        for line in text.lines().take(200) {
             let line = line.strip_prefix('\u{feff}').unwrap_or(line);
+            if line.trim().is_empty() { continue; }
+            result.sample_rows += 1;
             match serde_json::from_str::<serde_json::Value>(line) {
                 Ok(v) => {
                     let mut found = false;
