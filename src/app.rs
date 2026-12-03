@@ -27,7 +27,7 @@ pub struct SnapshotApp{
     match_count:Option<u64>,
     status:String,
     startup_rx:Option<Receiver<Result<(Database,Vec<DiscoveredFile>),String>>>,
-    import_rx:Option<Receiver<Result<(ImportStats,String),String>>>,
+    import_rx:Option<Receiver<Result<(Result<(ImportStats,String),String>,Database),String>>>,
     match_rx:Option<Receiver<Result<(u64,Vec<MatchRow>),String>>>,
     export_rx:Option<Receiver<Result<String,String>>>,
     import_stats:Arc<Mutex<ImportStats>>,
@@ -208,6 +208,13 @@ impl SnapshotApp{
         self.status="Импорт выполняется в фоновом потоке".into();
         thread::spawn(move||{
             drop(db);
+            let database = match Database::open(&db_path) {
+                Ok(database) => database,
+                Err(error) => {
+                    let _ = tx.send(Err(error.to_string()));
+                    return;
+                }
+            };
             let result = (|| -> anyhow::Result<(ImportStats,String)> {
                 let diagnostic = diagnostics::inspect_file(&path)?;
                 let format_supported = diagnostic.valid_address_samples > 0
@@ -228,11 +235,10 @@ impl SnapshotApp{
                 if !format_supported && !opaque_supported {
                     anyhow::bail!("Импорт заблокирован: в диагностической выборке не найдено подтверждённых адресов или opaque20-записей. Проверьте формат и заголовки.");
                 }
-                let mut database = Database::open(&db_path)?;
-                let stats = importer::import_file_with_progress(&mut database,&path,&name,progress,cancel)?;
+                let stats = importer::import_file_with_progress(&mut {database},&path,&name,progress,cancel)?;
                 Ok((stats,report))
             })().map_err(|error|error.to_string());
-            let _=tx.send(result);
+            let _=tx.send(Ok((result,database)));
         });
     }
 }
@@ -295,7 +301,8 @@ impl eframe::App for SnapshotApp{
         }
         let import_poll = self.import_rx.as_ref().map(|rx| rx.try_recv());
         match import_poll {
-            Some(Ok(result)) => {
+            Some(Ok(Ok((result, database)))) => {
+                self.db = Some(database);
                 self.status = match result {
                     Ok((stats, diagnostic_report)) => {
                         self.diagnostic_report = diagnostic_report;
@@ -314,13 +321,14 @@ impl eframe::App for SnapshotApp{
                     Err(error) => format!("Ошибка импорта: {error}"),
                 };
                 self.import_rx = None;
-                match Database::open(&PathBuf::from(&self.data_dir).join("snapshot.sqlite")) {
-                    Ok(db) => self.db = Some(db),
-                    Err(error) => self.status = format!(
-                        "{}; ошибка повторного открытия базы: {error}", self.status
-                    ),
-                }
                 self.refresh_sources();
+            }
+            Some(Ok(Err(error))) => {
+                self.import_rx = None;
+                self.status = format!("Не удалось открыть базу для импорта: {error}");
+                if let Ok(db) = Database::open(&PathBuf::from(&self.data_dir).join("snapshot.sqlite")) {
+                    self.db = Some(db);
+                }
             }
             Some(Err(TryRecvError::Empty)) => {
                 ctx.request_repaint_after(std::time::Duration::from_millis(300));
