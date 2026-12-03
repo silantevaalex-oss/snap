@@ -203,7 +203,7 @@ impl SnapshotApp{
                         || d.detected_format.starts_with("TSV") || d.detected_format.starts_with("TXT"))
                     || d.opaque20_samples > 0 && d.detected_format.starts_with("HEX");
                 let report = format!(
-                    "Формат: {}\\nУверенность: {}\\nРазмер: {} байт\\nGZIP: {}\\nПроба ограничена: {}\\nUTF-8: {}\\nРазделитель: {}\\nЗаголовки: {}\\nСтрок образца: {}\\nВалидные адреса: {}\\nOpaque20: {}\\nОшибки образца: {}\\n{}",
+                    "Формат: {}\nУверенность: {}\nРазмер: {} байт\nGZIP: {}\nПроба ограничена: {}\nUTF-8: {}\nРазделитель: {}\nЗаголовки: {}\nСтрок образца: {}\nВалидные адреса: {}\nOpaque20: {}\nОшибки образца: {}\n{}",
                     d.detected_format, d.confidence, d.physical_bytes, d.gzip, d.sample_truncated, d.utf8_valid,
                     d.delimiter, d.headers.join(", "), d.sample_rows, d.valid_address_samples,
                     d.opaque20_samples, d.invalid_samples, d.notes.join("; ")
