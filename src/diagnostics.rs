@@ -55,7 +55,7 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
         sample_truncated: truncated,
         ..Default::default()
     };
-    if truncated { result.notes.push("Проба ограничена 2 MiB; статистика относится только к образцу".into()); }
+    if truncated { result.notes.push("Проба ограничена 8 MiB; статистика относится только к образцу".into()); }
     if gzip { result.notes.push("GZIP-сигнатура подтверждена; проверена только начальная часть потока".into()); }
     if lower.ends_with(".jsonl") || lower.ends_with(".ndjson") || first.starts_with('{') {
         result.detected_format = "JSONL-кандидат".into();
