@@ -26,7 +26,7 @@ pub struct SnapshotApp{
     right_id:String,
     match_count:Option<u64>,
     status:String,
-    import_rx:Option<Receiver<Result<ImportStats,String>>>,
+    import_rx:Option<Receiver<Result<(ImportStats,String),String>>>,
     import_stats:Arc<Mutex<ImportStats>>,
     export_path:String,
     diagnostic_report:String,
@@ -155,35 +155,8 @@ impl SnapshotApp{
             return;
         }
 
-        // A manual diagnostic click is useful for inspection, but it must not
-        // be possible to bypass format validation by pressing Import directly.
-        let diagnostic = match diagnostics::inspect_file(&path) {
-            Ok(report) => report,
-            Err(error) => {
-                self.status=format!("Диагностика не пройдена: {error}");
-                return;
-            }
-        };
-        let format_supported = diagnostic.valid_address_samples > 0
-            && (diagnostic.detected_format.starts_with("JSONL")
-                || diagnostic.detected_format.starts_with("CSV")
-                || diagnostic.detected_format.starts_with("TSV")
-                || diagnostic.detected_format.starts_with("TXT"));
-        let opaque_supported = diagnostic.opaque20_samples > 0
-            && diagnostic.detected_format.starts_with("HEX");
-        self.diagnostic_report = format!(
-            "Формат: {}\nУверенность по выборке: {}\nРазмер: {} байт\nGZIP: {}\nПроба обрезана: {}\nUTF-8 корректен: {}\nРазделитель: {}\nЗаголовки: {}\nСтрок образца: {}\nВалидных адресов: {}\nOpaque20: {}\nОшибок образца: {}\n{}",
-            diagnostic.detected_format, diagnostic.confidence, diagnostic.physical_bytes,
-            diagnostic.gzip, diagnostic.sample_truncated, diagnostic.utf8_valid, diagnostic.delimiter,
-            diagnostic.headers.join(", "), diagnostic.sample_rows,
-            diagnostic.valid_address_samples, diagnostic.opaque20_samples,
-            diagnostic.invalid_samples, diagnostic.notes.join("; ")
-        );
-        if !format_supported && !opaque_supported {
-            self.status="Импорт заблокирован: в диагностической выборке не найдено подтверждённых адресов или opaque20-записей. Проверьте формат и заголовки.".into();
-            return;
-        }
-
+        // Full sample inspection is intentionally performed by the worker below.
+        // A multi-megabyte GZIP sample must never stall window event processing.
         let Some(db)=self.db.take() else {self.status="База данных недоступна".into();return};
         let db_path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
         let input_size=std::fs::metadata(&path).map(|m|m.len()).unwrap_or(0);
@@ -208,8 +181,30 @@ impl SnapshotApp{
         self.status="Импорт выполняется в фоновом потоке".into();
         thread::spawn(move||{
             drop(db);
-            let result=Database::open(&db_path).and_then(|mut d|importer::import_file_with_progress(&mut d,&path,&name,progress,cancel))
-                .map_err(|e|e.to_string());
+            let result = (|| -> anyhow::Result<(ImportStats,String)> {
+                let diagnostic = diagnostics::inspect_file(&path)?;
+                let format_supported = diagnostic.valid_address_samples > 0
+                    && (diagnostic.detected_format.starts_with("JSONL")
+                        || diagnostic.detected_format.starts_with("CSV")
+                        || diagnostic.detected_format.starts_with("TSV")
+                        || diagnostic.detected_format.starts_with("TXT"));
+                let opaque_supported = diagnostic.opaque20_samples > 0
+                    && diagnostic.detected_format.starts_with("HEX");
+                let report = format!(
+                    "Формат: {}\\nУверенность по выборке: {}\\nРазмер: {} байт\\nGZIP: {}\\nПроба обрезана: {}\\nUTF-8 корректен: {}\\nРазделитель: {}\\nЗаголовки: {}\\nСтрок образца: {}\\nВалидных адресов: {}\\nOpaque20: {}\\nОшибок образца: {}\\n{}",
+                    diagnostic.detected_format, diagnostic.confidence, diagnostic.physical_bytes,
+                    diagnostic.gzip, diagnostic.sample_truncated, diagnostic.utf8_valid, diagnostic.delimiter,
+                    diagnostic.headers.join(", "), diagnostic.sample_rows,
+                    diagnostic.valid_address_samples, diagnostic.opaque20_samples,
+                    diagnostic.invalid_samples, diagnostic.notes.join("; ")
+                );
+                if !format_supported && !opaque_supported {
+                    anyhow::bail!("Импорт заблокирован: в диагностической выборке не найдено подтверждённых адресов или opaque20-записей. Проверьте формат и заголовки.");
+                }
+                let mut database = Database::open(&db_path)?;
+                let stats = importer::import_file_with_progress(&mut database,&path,&name,progress,cancel)?;
+                Ok((stats,report))
+            })().map_err(|error|error.to_string());
             let _=tx.send(result);
         });
     }
@@ -221,7 +216,8 @@ impl eframe::App for SnapshotApp{
         match import_poll {
             Some(Ok(result)) => {
                 self.status = match result {
-                    Ok(stats) => {
+                    Ok((stats, diagnostic_report)) => {
+                        self.diagnostic_report = diagnostic_report;
                         let summary = format!(
                             "Импорт завершён: прочитано {}, добавлено {}, дубликатов {}, ошибок {}",
                             stats.records_read, stats.records_inserted, stats.duplicates, stats.errors
