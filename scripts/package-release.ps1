@@ -35,6 +35,7 @@ try {
     if (-not (Test-Path -LiteralPath $readme -PathType Leaf)) { throw 'PORTABLE_README.md is missing' }
     if (-not (Test-Path -LiteralPath (Join-Path $dist 'TEST_REPORT.txt') -PathType Leaf)) { throw 'TEST_REPORT.txt is missing' }
 
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
     $sourceZip = Join-Path $stageRoot 'snapshot-source.zip'
     $sourceStage = Join-Path $stageRoot 'source-staging'
     New-Item -ItemType Directory -Path $sourceStage -Force | Out-Null
@@ -68,7 +69,6 @@ try {
     Copy-Item -LiteralPath $readme -Destination $stage -Force
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $portableZip -Force
 
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [IO.Compression.ZipFile]::OpenRead($portableZip)
     try {
         $entries = @($archive.Entries | ForEach-Object { $_.FullName })
