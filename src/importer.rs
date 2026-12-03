@@ -54,7 +54,7 @@ pub fn import_file_with_progress(
     } else if logical_name.ends_with(".csv") {
         Format::Delimited(b',')
     } else if logical_name.ends_with(".bin") {
-        Format::Binary20
+        return Err(anyhow!("BIN format is not verified; arbitrary 20-byte chunks are not imported"));
     } else if logical_name.ends_with(".hex") {
         Format::HexLines
     } else if logical_name.ends_with(".txt") {
@@ -68,7 +68,6 @@ pub fn import_file_with_progress(
     let import_result = match format {
         Format::Delimited(delim) => import_delimited(db, source_id, chained, delim, &mut stats, &progress, &byte_counter, &cancel),
         Format::Jsonl => import_jsonl(db, source_id, chained, &mut stats, &progress, &byte_counter, &cancel),
-        Format::Binary20 => import_binary20(db, source_id, chained, &mut stats, &progress, &byte_counter, &cancel),
         Format::HexLines | Format::Text => import_lines(db, source_id, chained, format, &mut stats, &progress, &byte_counter, &cancel),
     };
     if let Err(error) = import_result {
@@ -110,7 +109,7 @@ fn publish_progress(stats:&ImportStats, progress:&Arc<Mutex<ImportStats>>, bytes
 }
 
 #[derive(Clone, Copy)]
-enum Format { Delimited(u8), Jsonl, Binary20, HexLines, Text }
+enum Format { Delimited(u8), Jsonl, HexLines, Text }
 
 fn push_row(db:&mut Database, source:i64, batch:&mut Vec<(String,String,u64,String)>, stats:&mut ImportStats) -> Result<()> {
     if batch.len() >= BATCH_SIZE {
@@ -191,30 +190,6 @@ fn import_lines<R:Read>(db:&mut Database,source:i64,reader:R,fmt:Format,stats:&m
             _ => add_values(db,source,&mut batch,stats,value,no,"text")?,
         }
     }
-    flush(db,source,&mut batch,stats)?;
-    publish_progress(stats,progress,bytes);
-    Ok(())
-}
-fn import_binary20<R:Read>(db:&mut Database,source:i64,mut reader:R,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
-    let mut buf=vec![0u8;20*4096];
-    let mut batch=Vec::with_capacity(BATCH_SIZE);
-    let mut carry=Vec::new();
-    let mut no=0u64;
-    loop {
-        if cancel.load(Ordering::Relaxed) { return Err(anyhow!("import cancelled by user")); }
-        let n=reader.read(&mut buf)?;
-        if n==0 {break}
-        carry.extend_from_slice(&buf[..n]);
-        let full=carry.len()/20*20;
-        for chunk in carry[..full].chunks_exact(20) {
-            no+=1;
-            let raw=hex::encode(chunk);
-            add_values(db,source,&mut batch,stats,&raw,no,"opaque20_bin")?;
-        }
-        carry.drain(..full);
-        publish_progress(stats,progress,bytes);
-    }
-    if !carry.is_empty(){stats.errors+=1;db.add_error(source,no+1,"trailing partial 20-byte record")?;}
     flush(db,source,&mut batch,stats)?;
     publish_progress(stats,progress,bytes);
     Ok(())
