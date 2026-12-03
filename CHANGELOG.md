@@ -46,3 +46,12 @@
 - Added bounded line reading with an 8 MiB cap that drains oversized lines without unbounded allocation.
 - Added a free-space preflight for the selected data volume.
 - Added a Windows stable toolchain file and included it in the source archive.
+
+
+## Build and audit corrections
+
+- Migrated the GUI to the eframe/egui 0.38 `App::ui` and Ui-based panel APIs.
+- Fixed rusqlite match-preview row iteration and Bitcoin address display formatting.
+- Disabled unverified BIN imports; added Bech32/Bech32m regression vectors.
+- Added sample confidence/truncation diagnostics, worker-disconnect handling, and persistent build logs with a terminal pause.
+- Added `AUDIT_STATUS.md`; crash-resume, full resource governance, benchmarks and Windows verification remain outstanding.
