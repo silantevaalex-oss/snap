@@ -92,6 +92,7 @@ The complete tracked tree on `snapshot-2.0-hardening` was enumerated (26 files):
 - Switching data directories clears stale source, match, journal and monitoring state.
 - Direct export functions now use create-new files and a cleanup guard, preventing overwrite races and deleting partial outputs on write failure. The UI additionally refuses existing paths and registered input files.
 - Removed unused direct dependencies `hex` and `thiserror` from Cargo.toml.
+- Production Rust modules were statically scanned for `.unwrap()`, `.expect()`, `panic!`, `todo!` and `unimplemented!`: none remain in non-test code. The test fixture helper now returns an error instead of panicking.
 - Repaired LICENSE: the previous file contained a literal ellipsis in place of the MIT permission grant; the complete standard MIT grant is now present.
 - Live build output is no longer printed twice. Offline preparation uses the same live terminal/log runner and now checks locked dependency metadata, runs release tests offline and builds offline.
 - The PowerShell preflight now executes the actual live runner against a temporary BAT that emits both stdout and stderr and exits with code 7; it checks the log and returned exit code.
