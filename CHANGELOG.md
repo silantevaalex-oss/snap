@@ -84,3 +84,9 @@
 - Protected registered input datasets and existing files from export overwrite; partial export files are removed when writes fail.
 
 - Restored the complete MIT license grant; removed a literal ellipsis that had replaced the permission text.
+
+
+### Дополнительная стабилизация
+
+- Убрано повторное открытие SQLite после импорта из UI-потока: worker возвращает соединение вместе с итогом операции.
+- Повторная регистрация одного входного пути блокируется, чтобы случайный повторный импорт не создавал второй источник.
