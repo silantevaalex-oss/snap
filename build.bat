@@ -1,6 +1,9 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 cd /d "%~dp0"
+
+rem Internal worker mode: execute the build steps without starting the live-output wrapper.
+if /i "%~1"=="--build" goto build
 if not defined CARGO_HOME set "CARGO_HOME=%CD%\.cargo-home"
 if not exist "dist" mkdir "dist"
 
@@ -12,7 +15,7 @@ if exist "dist\snapshot-offline-dependencies.zip" del /q "dist\snapshot-offline-
 if exist "dist\TEST_REPORT.txt" del /q "dist\TEST_REPORT.txt"
 if exist "dist\SHA256SUMS.txt" del /q "dist\SHA256SUMS.txt"
 
-call :build > "%BUILD_LOG%" 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -Command "& { & '%~f0' --build 2>&1 | Tee-Object -FilePath '%BUILD_LOG%'; exit $LASTEXITCODE }"
 set "BUILD_EXIT=%ERRORLEVEL%"
 
 echo.
