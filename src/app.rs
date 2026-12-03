@@ -81,17 +81,28 @@ impl SnapshotApp{
         let mut path = PathBuf::from(self.export_path.trim());
         let extension = match format { "jsonl" => "jsonl", "txt" => "txt", _ => "csv" };
         path.set_extension(extension);
-        let result = match (parsed, self.db.as_ref()) {
-            (Some((left,right)), Some(db)) if left != right => {
-                let exported = match format {
-                    "jsonl" => matching::export_matches_jsonl(&db.conn,left,right,&path),
-                    "txt" => matching::export_matches_txt(&db.conn,left,right,&path),
-                    _ => matching::export_matches(&db.conn,left,right,&path),
-                };
-                exported.map(|n| format!("Экспортировано {format}: {n} · {}",path.display()))
+        let result: anyhow::Result<String> = (|| {
+            let (left, right) = parsed.ok_or_else(|| anyhow::anyhow!("Укажите ID двух источников"))?;
+            if left == right {
+                anyhow::bail!("Для сопоставления нужны два разных источника");
             }
-            _ => Err(anyhow::anyhow!("Укажите два разных корректных ID источников")),
-        };
+            if path.as_os_str().is_empty() {
+                anyhow::bail!("Укажите путь для файла экспорта");
+            }
+            let db = self.db.as_ref().ok_or_else(|| anyhow::anyhow!("База данных недоступна"))?;
+            if !db.source_exists(left)? || !db.source_exists(right)? {
+                anyhow::bail!("Один из указанных ID источников не существует");
+            }
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent)?;
+            }
+            let exported = match format {
+                "jsonl" => matching::export_matches_jsonl(&db.conn,left,right,&path),
+                "txt" => matching::export_matches_txt(&db.conn,left,right,&path),
+                _ => matching::export_matches(&db.conn,left,right,&path),
+            }?;
+            Ok(format!("Экспортировано {format}: {exported} · {}",path.display()))
+        })();
         self.status = result.unwrap_or_else(|e| format!("Ошибка экспорта: {e}"));
     }
     fn start_import(&mut self){
@@ -213,7 +224,7 @@ impl eframe::App for SnapshotApp{
                     ui.heading("Обзор");
                     ui.label(format!("Каталог данных: {}",self.data_dir));
                     ui.label(format!("Источников: {}",self.sources.len()));
-                    let total:i64=self.sources.iter().map(|s|s.record_count).sum();
+                    let total:i64=self.sources.iter().fold(0i64,|sum,s|sum.saturating_add(s.record_count));
                     ui.label(format!("Записей в индексе: {total}"));
                     ui.separator(); ui.label(&self.status);
                     ui.label("Импортируйте два набора данных, затем сравните их на вкладке «Сопоставление».");
@@ -263,9 +274,18 @@ impl eframe::App for SnapshotApp{
                     ui.horizontal(|ui|{ui.label("Источник A");ui.text_edit_singleline(&mut self.left_id);ui.label("Источник B");ui.text_edit_singleline(&mut self.right_id);});
                     if ui.button("Найти точные совпадения").clicked(){
                         let parsed=self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
-                        self.match_count=parsed.and_then(|(a,b)|self.db.as_ref().and_then(|d|matching::count_matches(&d.conn,a,b).ok()));
-                        self.match_preview=parsed.and_then(|(a,b)|self.db.as_ref().and_then(|d|matching::sample_matches(&d.conn,a,b,50).ok())).unwrap_or_default();
-                        self.status=if self.match_count.is_some(){"Сопоставление завершено".into()}else{"Проверьте ID источников или состояние базы".into()};
+                        let valid_ids = match (parsed,self.db.as_ref()) {
+                            (Some((a,b)),Some(db)) if a != b => {
+                                match (db.source_exists(a),db.source_exists(b)) {
+                                    (Ok(true),Ok(true)) => Some((a,b)),
+                                    _ => None,
+                                }
+                            }
+                            _ => None,
+                        };
+                        self.match_count=valid_ids.and_then(|(a,b)|self.db.as_ref().and_then(|d|matching::count_matches(&d.conn,a,b).ok()));
+                        self.match_preview=valid_ids.and_then(|(a,b)|self.db.as_ref().and_then(|d|matching::sample_matches(&d.conn,a,b,50).ok())).unwrap_or_default();
+                        self.status=if self.match_count.is_some(){"Сопоставление завершено".into()}else{"Проверьте: нужны два разных существующих ID источников и доступная база".into()};
                     }
                     if let Some(n)=self.match_count{ui.strong(format!("Уникальных совпадений: {n}"));}
                     egui::ScrollArea::vertical().max_height(360.0).show(ui,|ui|{
