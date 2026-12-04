@@ -55,6 +55,8 @@ pub struct SnapshotApp{
     multi_descending:bool,
     result_page_rx:Option<Receiver<MatchPageResult>>,
     export_rx:Option<Receiver<TextResult>>,
+    export_cancel:Arc<AtomicBool>,
+    export_progress:Arc<Mutex<(u64,u64)>>,
     import_stats:Arc<Mutex<ImportStats>>,
     export_path:String,
     diagnostic_report:String,
@@ -90,7 +92,7 @@ impl SnapshotApp{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
             db:None,sources:vec![],discovered_files:vec![],startup_rx:Some(startup_rx),
             left_id:String::new(),right_id:String::new(),match_count:None,
-            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,all_pairs_rx:None,all_pairs_result:None,warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,
+            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,all_pairs_rx:None,all_pairs_result:None,warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
             diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_entries:vec![],
@@ -509,7 +511,7 @@ impl eframe::App for SnapshotApp{
         let export_poll=self.export_rx.as_ref().map(|rx|rx.try_recv());
         match export_poll {
             Some(Ok(result))=>{
-                self.status=result.unwrap_or_else(|error|format!("Ошибка экспорта: {error}"));
+                self.status=result.unwrap_or_else(|error|if error.contains("export cancelled by user"){"Экспорт отменён; неполный файл удалён".into()}else{format!("Ошибка экспорта: {error}")});
                 self.export_rx=None;
             }
             Some(Err(TryRecvError::Disconnected))=>{
@@ -898,6 +900,10 @@ impl eframe::App for SnapshotApp{
                                             let mut path=PathBuf::from(self.export_path.trim());
                                             path.set_extension(format);
                                             let format=format.to_string();
+                                            let cancel=Arc::clone(&self.export_cancel);
+                                            cancel.store(false,Ordering::Relaxed);
+                                            let progress=Arc::clone(&self.export_progress);
+                                            if let Ok(mut state)=progress.lock(){*state=(0,0);}
                                             let (tx,rx)=bounded(1);
                                             self.export_rx=Some(rx);
                                             self.status=format!("Экспорт multi-source {format}…");
@@ -906,7 +912,9 @@ impl eframe::App for SnapshotApp{
                                                     let db=Database::open(&db_path)?;
                                                     if let Some(parent)=path.parent().filter(|p|!p.as_os_str().is_empty()){std::fs::create_dir_all(parent)?;}
                                                     if db.is_source_path(&path)? {anyhow::bail!("нельзя перезаписать исходный файл");}
-                                                    let n=crate::multi_matching::export_multi_matches(&db.conn,&ids,&path,&format)?;
+                                                    let n=crate::multi_matching::export_multi_matches_controlled(&db.conn,&ids,&path,&format,&cancel,|done,total|{
+                                                        if let Ok(mut state)=progress.lock(){*state=(done,total);}
+                                                    })?;
                                                     Ok(format!("Multi-source экспортировано {n} значений · {}",path.display()))
                                                 })().map_err(|e|e.to_string());
                                                 let _=tx.send(result);
@@ -914,6 +922,12 @@ impl eframe::App for SnapshotApp{
                                         }
                                     }
                                 });
+                                if self.export_rx.is_some() {
+                                    let (done,total)=self.export_progress.lock().map(|state|*state).unwrap_or((0,0));
+                                    let fraction=if total>0{done as f32/total as f32}else{0.0};
+                                    ui.add(egui::ProgressBar::new(fraction.clamp(0.0,1.0)).show_percentage().text(format!("Экспорт: {done} / {total}")));
+                                    if ui.button("Отменить экспорт").clicked(){self.export_cancel.store(true,Ordering::Relaxed);}
+                                }
                                 if count>self.multi_preview.len() as u64 {
                                     ui.label(format!("На экране первые {} из {}. Экспорт выгружает полный набор потоково.",self.multi_preview.len(),count));
                                 }
