@@ -731,24 +731,37 @@ impl eframe::App for SnapshotApp{
                         ui.heading("Сопоставление нескольких источников");
                         ui.label("Отметьте от 2 до 200 наборов. Результат содержит уникальные значения, присутствующие минимум в двух источниках.");
                         egui::Frame::group(ui.style()).show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                if ui.small_button("Выбрать все").clicked() {
-                                    self.multi_selected = sources.iter().take(200).map(|s| s.id).collect();
-                                }
-                                if ui.small_button("Снять выбор").clicked() { self.multi_selected.clear(); }
-                                ui.label(format!("Выбрано: {} / 200", self.multi_selected.len()));
-                            });
-                            egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                                for source in &sources {
-                                    let mut selected = self.multi_selected.contains(&source.id);
-                                    if ui.checkbox(&mut selected, format!("{} · {} записей · #{}",source.name,source.record_count,source.id)).changed() {
-                                        if selected && self.multi_selected.len() < 200 { self.multi_selected.push(source.id); }
-                                        if !selected { self.multi_selected.retain(|id| *id != source.id); }
+                            ui.add_enabled_ui(!busy, |ui| {
+                                ui.horizontal(|ui| {
+                                    if ui.small_button("Выбрать все").clicked() {
+                                        self.multi_selected = sources.iter().take(200).map(|s| s.id).collect();
                                         self.multi_count=None;
                                         self.multi_preview.clear();
                                         self.all_pairs_result=None;
+                                        self.all_pairs_page=0;
                                     }
-                                }
+                                    if ui.small_button("Снять выбор").clicked() {
+                                        self.multi_selected.clear();
+                                        self.multi_count=None;
+                                        self.multi_preview.clear();
+                                        self.all_pairs_result=None;
+                                        self.all_pairs_page=0;
+                                    }
+                                    ui.label(format!("Выбрано: {} / 200", self.multi_selected.len()));
+                                });
+                                egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                                    for source in &sources {
+                                        let mut selected = self.multi_selected.contains(&source.id);
+                                        if ui.checkbox(&mut selected, format!("{} · {} записей · #{}",source.name,source.record_count,source.id)).changed() {
+                                            if selected && self.multi_selected.len() < 200 { self.multi_selected.push(source.id); }
+                                            if !selected { self.multi_selected.retain(|id| *id != source.id); }
+                                            self.multi_count=None;
+                                            self.multi_preview.clear();
+                                            self.all_pairs_result=None;
+                                            self.all_pairs_page=0;
+                                        }
+                                    }
+                                });
                             });
                             if ui.add_enabled(self.multi_selected.len()>=2 && !busy,egui::Button::new("Сопоставить выбранные источники")).clicked() {
                                 self.multi_count=None;
