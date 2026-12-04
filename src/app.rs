@@ -45,6 +45,9 @@ pub struct SnapshotApp{
     multi_selected:Vec<i64>,
     multi_count:Option<u64>,
     multi_preview:Vec<MultiMatchRow>,
+    multi_query:String,
+    multi_page:usize,
+    multi_descending:bool,
     result_page_rx:Option<Receiver<MatchPageResult>>,
     export_rx:Option<Receiver<TextResult>>,
     import_stats:Arc<Mutex<ImportStats>>,
@@ -82,7 +85,7 @@ impl SnapshotApp{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
             db:None,sources:vec![],discovered_files:vec![],startup_rx:Some(startup_rx),
             left_id:String::new(),right_id:String::new(),match_count:None,
-            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,all_pairs_rx:None,all_pairs_result:None,multi_selected:vec![],multi_count:None,multi_preview:vec![],result_page_rx:None,export_rx:None,
+            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,all_pairs_rx:None,all_pairs_result:None,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
             diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_entries:vec![],
@@ -156,6 +159,26 @@ impl SnapshotApp{
             let result = (|| -> anyhow::Result<(u64,Vec<MatchRow>)> {
                 let db = Database::open(&path)?;
                 matching::page_matches(&db.conn,left,right,&query,&field_filter,descending,100,offset)
+            })().map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+    }
+
+    fn request_multi_page(&mut self) {
+        if self.multi_rx.is_some() || self.multi_selected.len() < 2 { return; }
+        let ids = self.multi_selected.clone();
+        let path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+        let query = self.multi_query.clone();
+        let descending = self.multi_descending;
+        let offset = self.multi_page.saturating_mul(100);
+        let (tx, rx) = bounded(1);
+        self.multi_rx = Some(rx);
+        self.status = format!("Загрузка страницы {} multi-source…", self.multi_page + 1);
+        thread::spawn(move || {
+            let result = (|| -> anyhow::Result<(u64, Vec<MultiMatchRow>)> {
+                let db = Database::open(&path)?;
+                for id in &ids { if !db.source_exists(*id)? { anyhow::bail!("источник #{id} не существует"); } }
+                crate::multi_matching::page_multi_matches(&db.conn, &ids, &query, descending, 100, offset)
             })().map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
@@ -723,21 +746,12 @@ impl eframe::App for SnapshotApp{
                                 }
                             });
                             if ui.add_enabled(self.multi_selected.len()>=2 && !busy,egui::Button::new("Сопоставить выбранные источники")).clicked() {
-                                let ids=self.multi_selected.clone();
-                                let path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
-                                let (tx,rx)=bounded(1);
-                                self.multi_rx=Some(rx);
                                 self.multi_count=None;
                                 self.multi_preview.clear();
-                                self.status="Выполняется multi-source сопоставление…".into();
-                                thread::spawn(move||{
-                                    let result=(||->anyhow::Result<(u64,Vec<MultiMatchRow>)>{
-                                        let db=Database::open(&path)?;
-                                        for id in &ids { if !db.source_exists(*id)? { anyhow::bail!("источник #{id} не существует"); } }
-                                        crate::multi_matching::page_multi_matches(&db.conn,&ids,"",false,100,0)
-                                    })().map_err(|e|e.to_string());
-                                    let _=tx.send(result);
-                                });
+                                self.multi_query.clear();
+                                self.multi_page=0;
+                                self.multi_descending=false;
+                                self.request_multi_page();
                             }
                             if ui.add_enabled(self.multi_selected.len()>=2 && !busy,egui::Button::new("Сравнить все пары выбранных источников")).clicked() {
                                 let ids=self.multi_selected.clone();
@@ -754,6 +768,35 @@ impl eframe::App for SnapshotApp{
                                         crate::multi_matching::count_all_pairs_parallel(&path,&ids,4)
                                     })().map_err(|e|e.to_string());
                                     let _=tx.send(result);
+                                });
+                            }
+                            if self.multi_count.is_some() {
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::TextEdit::singleline(&mut self.multi_query).hint_text("Фильтр по значению").desired_width(240.0));
+                                    if ui.add_enabled(!busy,egui::Button::new("Применить фильтр")).clicked() {
+                                        self.multi_page=0;
+                                        self.request_multi_page();
+                                    }
+                                    let sort_label=if self.multi_descending {"Сортировка: Я → А"} else {"Сортировка: А → Я"};
+                                    if ui.add_enabled(!busy,egui::Button::new(sort_label)).clicked() {
+                                        self.multi_descending=!self.multi_descending;
+                                        self.multi_page=0;
+                                        self.request_multi_page();
+                                    }
+                                });
+                                let total=self.multi_count.unwrap_or(0);
+                                let pages=total.div_ceil(100).max(1);
+                                ui.horizontal(|ui| {
+                                    if ui.add_enabled(self.multi_page>0 && !busy,egui::Button::new("← Назад")).clicked() {
+                                        self.multi_page-=1;
+                                        self.request_multi_page();
+                                    }
+                                    ui.label(format!("Страница {} из {} · {} пересечений",self.multi_page+1,pages,total));
+                                    if ui.add_enabled((self.multi_page as u64)+1<pages && !busy,egui::Button::new("Далее →")).clicked() {
+                                        self.multi_page+=1;
+                                        self.request_multi_page();
+                                    }
                                 });
                             }
                             if let Some(results)=&self.all_pairs_result {
