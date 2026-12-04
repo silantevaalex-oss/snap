@@ -32,3 +32,17 @@ pub struct SourceInfo {
     pub name: String,
     pub record_count: i64,
 }
+
+#[derive(Debug, Clone)]
+pub struct MultiSourceHit {
+    pub source_id: i64,
+    pub source_name: String,
+    pub field_name: String,
+    pub record_no: u64,
+    pub raw_value: String,
+}
+#[derive(Debug, Clone)]
+pub struct MultiMatchRow {
+    pub value: String,
+    pub sources: Vec<MultiSourceHit>,
+}
