@@ -443,7 +443,7 @@ fn import_delimited<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,delim
     for (idx,row) in rdr.records().enumerate(){
         if cancel.load(Ordering::Relaxed) { return Err(anyhow!("import cancelled by user")); }
         let no=idx as u64+1;
-        if no % 4096 == 0 { publish_progress(stats,progress,bytes); }
+        if no.is_multiple_of(4096) { publish_progress(stats,progress,bytes); }
         throttle_parser(no);
         stats.records_read += 1;
         match row {
