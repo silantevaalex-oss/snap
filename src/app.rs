@@ -19,6 +19,7 @@ type ImportResult = Result<(Result<(ImportStats, String), String>, Database), St
 type DiagnosticResult = Result<(String, bool, String), String>;
 type MatchPageResult = Result<(u64, Vec<MatchRow>), String>;
 type MultiPageResult = Result<(u64, Vec<MultiMatchRow>), String>;
+type AllPairsResult = Result<Vec<(i64, i64, u64)>, String>;
 type TextResult = Result<String, String>;
 
 pub struct SnapshotApp{
@@ -39,6 +40,8 @@ pub struct SnapshotApp{
     diagnostic_passed:bool,
     match_rx:Option<Receiver<MatchPageResult>>,
     multi_rx:Option<Receiver<MultiPageResult>>,
+    all_pairs_rx:Option<Receiver<AllPairsResult>>,
+    all_pairs_result:Option<Vec<(i64,i64,u64)>>,
     multi_selected:Vec<i64>,
     multi_count:Option<u64>,
     multi_preview:Vec<MultiMatchRow>,
@@ -79,7 +82,7 @@ impl SnapshotApp{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
             db:None,sources:vec![],discovered_files:vec![],startup_rx:Some(startup_rx),
             left_id:String::new(),right_id:String::new(),match_count:None,
-            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,multi_selected:vec![],multi_count:None,multi_preview:vec![],result_page_rx:None,export_rx:None,
+            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,all_pairs_rx:None,all_pairs_result:None,multi_selected:vec![],multi_count:None,multi_preview:vec![],result_page_rx:None,export_rx:None,
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
             diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_entries:vec![],
@@ -103,7 +106,7 @@ impl SnapshotApp{
         }
     }
     fn change_data_dir(&mut self, path: PathBuf) {
-        if self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() { self.status="Нельзя менять каталог во время активной операции".into(); return; }
+        if self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() { self.status="Нельзя менять каталог во время активной операции".into(); return; }
         if let Err(e)=std::fs::create_dir_all(&path) { self.status=format!("Не удалось создать каталог: {e}"); return; }
         match Database::open(&path.join("snapshot.sqlite")) {
             Ok(db) => {
@@ -426,6 +429,27 @@ impl eframe::App for SnapshotApp{
             Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             None=>{}
         }
+        let all_pairs_poll = self.all_pairs_rx.as_ref().map(|rx| rx.try_recv());
+        match all_pairs_poll {
+            Some(Ok(Ok(results))) => {
+                let total = results.len();
+                self.all_pairs_result = Some(results);
+                self.all_pairs_rx = None;
+                self.status = format!("Сравнение всех пар завершено · {total} пар");
+            }
+            Some(Ok(Err(error))) => {
+                self.all_pairs_rx = None;
+                self.all_pairs_result = None;
+                self.status = format!("Ошибка сравнения всех пар: {error}");
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.all_pairs_rx = None;
+                self.all_pairs_result = None;
+                self.status = "Поток сравнения всех пар завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None => {}
+        }
         let result_page_poll = self.result_page_rx.as_ref().map(|rx| rx.try_recv());
         match result_page_poll {
             Some(Ok(Ok((count, rows)))) => {
@@ -495,7 +519,7 @@ impl eframe::App for SnapshotApp{
             }
             None => {}
         }
-        let busy = self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some();
+        let busy = self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some();
         let records: i64 = self.sources.iter().map(|s| s.record_count).sum();
         let ready = self.db.is_some();
         egui::Panel::top("top").show(ui, |ui| {
@@ -713,6 +737,38 @@ impl eframe::App for SnapshotApp{
                                         crate::multi_matching::page_multi_matches(&db.conn,&ids,"",false,100,0)
                                     })().map_err(|e|e.to_string());
                                     let _=tx.send(result);
+                                });
+                            }
+                            if ui.add_enabled(self.multi_selected.len()>=2 && !busy,egui::Button::new("Сравнить все пары выбранных источников")).clicked() {
+                                let ids=self.multi_selected.clone();
+                                let path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+                                let (tx,rx)=bounded(1);
+                                self.all_pairs_rx=Some(rx);
+                                self.all_pairs_result=None;
+                                self.status="Выполняется сравнение всех уникальных пар…".into();
+                                thread::spawn(move||{
+                                    let result=(||->anyhow::Result<Vec<(i64,i64,u64)>>{
+                                        let db=Database::open(&path)?;
+                                        for id in &ids { if !db.source_exists(*id)? { anyhow::bail!("источник #{id} не существует"); } }
+                                        drop(db);
+                                        crate::multi_matching::count_all_pairs_parallel(&path,&ids,4)
+                                    })().map_err(|e|e.to_string());
+                                    let _=tx.send(result);
+                                });
+                            }
+                            if let Some(results)=&self.all_pairs_result {
+                                ui.add_space(8.0);
+                                ui.strong(format!("Все пары · {} сравнений",results.len()));
+                                egui::ScrollArea::vertical().max_height(220.0).show(ui,|ui|{
+                                    egui::Grid::new("all_pairs_results").striped(true).show(ui,|ui|{
+                                        ui.strong("Источник A"); ui.strong("Источник B"); ui.strong("Совпадений"); ui.end_row();
+                                        for (left,right,count) in results {
+                                            ui.label(source_label(&left.to_string()));
+                                            ui.label(source_label(&right.to_string()));
+                                            ui.monospace(count.to_string());
+                                            ui.end_row();
+                                        }
+                                    });
                                 });
                             }
                             if let Some(count)=self.multi_count {
