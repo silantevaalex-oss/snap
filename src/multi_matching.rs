@@ -220,7 +220,7 @@ pub fn count_all_pairs_parallel_controlled(
             let pairs = Arc::clone(&pairs);
             let path = path.clone();
             let tx = tx.clone();
-            let cancel = cancel;
+
             scope.spawn(move || {
                 let db = Database::open(&path);
                 loop {
