@@ -43,6 +43,8 @@ pub struct SnapshotApp{
     multi_rx:Option<Receiver<MultiPageResult>>,
     all_pairs_rx:Option<Receiver<AllPairsResult>>,
     all_pairs_result:Option<Vec<(i64,i64,u64)>>,
+    all_pairs_cancel:Arc<AtomicBool>,
+    all_pairs_progress:Arc<Mutex<(usize,usize)>>,
     warm_rx:Option<Receiver<WarmResult>>,
     warm_cancel:Arc<AtomicBool>,
     warm_progress:Arc<Mutex<(u64,u64)>>,
@@ -92,7 +94,7 @@ impl SnapshotApp{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
             db:None,sources:vec![],discovered_files:vec![],startup_rx:Some(startup_rx),
             left_id:String::new(),right_id:String::new(),match_count:None,
-            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,all_pairs_rx:None,all_pairs_result:None,warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
+            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
             diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_entries:vec![],
@@ -479,7 +481,7 @@ impl eframe::App for SnapshotApp{
             Some(Ok(Err(error))) => {
                 self.all_pairs_rx = None;
                 self.all_pairs_result = None;
-                self.status = format!("Ошибка сравнения всех пар: {error}");
+                self.status = if error.contains("all-pairs comparison cancelled by user") { "Сравнение всех пар отменено".into() } else { format!("Ошибка сравнения всех пар: {error}") };
             }
             Some(Err(TryRecvError::Disconnected)) => {
                 self.all_pairs_rx = None;
@@ -815,6 +817,10 @@ impl eframe::App for SnapshotApp{
                             if ui.add_enabled(self.multi_selected.len()>=2 && !busy,egui::Button::new("Сравнить все пары выбранных источников")).clicked() {
                                 let ids=self.multi_selected.clone();
                                 let path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+                                let cancel=Arc::clone(&self.all_pairs_cancel);
+                                cancel.store(false,Ordering::Relaxed);
+                                let progress=Arc::clone(&self.all_pairs_progress);
+                                if let Ok(mut state)=progress.lock(){*state=(0,0);}
                                 let (tx,rx)=bounded(1);
                                 self.all_pairs_rx=Some(rx);
                                 self.all_pairs_result=None;
@@ -825,7 +831,9 @@ impl eframe::App for SnapshotApp{
                                         let db=Database::open(&path)?;
                                         for id in &ids { if !db.source_exists(*id)? { anyhow::bail!("источник #{id} не существует"); } }
                                         drop(db);
-                                        crate::multi_matching::count_all_pairs_parallel(&path,&ids,4)
+                                        crate::multi_matching::count_all_pairs_parallel_controlled(&path,&ids,4,&cancel,|done,total|{
+                                            if let Ok(mut state)=progress.lock(){*state=(done,total);}
+                                        })
                                     })().map_err(|e|e.to_string());
                                     let _=tx.send(result);
                                 });
@@ -858,6 +866,12 @@ impl eframe::App for SnapshotApp{
                                         self.request_multi_page();
                                     }
                                 });
+                            }
+                            if self.all_pairs_rx.is_some() {
+                                let (done,total)=self.all_pairs_progress.lock().map(|state|*state).unwrap_or((0,0));
+                                let fraction=if total>0{done as f32/total as f32}else{0.0};
+                                ui.add(egui::ProgressBar::new(fraction.clamp(0.0,1.0)).show_percentage().text(format!("Все пары: {done} / {total}")));
+                                if ui.button("Отменить сравнение всех пар").clicked(){self.all_pairs_cancel.store(true,Ordering::Relaxed);}
                             }
                             if let Some(results)=&self.all_pairs_result {
                                 ui.add_space(8.0);
