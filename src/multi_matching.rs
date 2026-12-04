@@ -11,7 +11,7 @@ fn selected_values(ids: &[i64]) -> Result<Vec<Value>> {
     Ok(unique.into_iter().map(Value::Integer).collect())
 }
 
-fn placeholders(count: usize) -> String { std::iter::repeat("?").take(count).collect::<Vec<_>>().join(",") }
+fn placeholders(start: usize, count: usize) -> String { (start..start+count).map(|n| format!("?{n}")).collect::<Vec<_>>().join(",") }
 
 /// Count distinct values present in at least two selected sources.
 pub fn count_multi_matches(conn: &Connection, source_ids: &[i64]) -> Result<u64> {
@@ -21,7 +21,7 @@ pub fn count_multi_matches(conn: &Connection, source_ids: &[i64]) -> Result<u64>
            SELECT value FROM records
            WHERE source_id IN ({})
            GROUP BY value HAVING COUNT(DISTINCT source_id) >= 2
-         )", placeholders(ids.len())
+         )", placeholders(1, ids.len())
     );
     let count: i64 = conn.query_row(&sql, params_from_iter(ids), |row| row.get(0))?;
     Ok(count.max(0) as u64)
@@ -40,7 +40,7 @@ pub fn page_multi_matches(
            SELECT value FROM records WHERE source_id IN ({marks})
              AND (?{}='' OR instr(value,?{})>0)
            GROUP BY value HAVING COUNT(DISTINCT source_id) >= 2
-         )"
+         )", ids.len()+1, ids.len()+1
     );
     let mut count_values = ids.iter().cloned().collect::<Vec<_>>();
     count_values.push(Value::Text(filter.to_string()));
@@ -66,8 +66,8 @@ pub fn page_multi_matches(
     let detail_sql = format!(
         "SELECT r.source_id,s.name,r.field_name,r.record_no,r.raw_value
          FROM records r JOIN sources s ON s.id=r.source_id
-         WHERE r.value=?1 AND r.source_id IN ({marks})
-         ORDER BY s.name,r.record_no"
+         WHERE r.value=?1 AND r.source_id IN ({})
+         ORDER BY s.name,r.record_no", placeholders(2, ids.len())
     );
     let mut detail = conn.prepare(&detail_sql)?;
     let mut rows = Vec::with_capacity(values.len());
