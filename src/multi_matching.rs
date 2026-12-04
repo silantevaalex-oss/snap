@@ -454,6 +454,27 @@ mod warmup_tests {
     }
 
     #[test]
+    fn all_pairs_reports_progress_and_honors_cancellation() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("all-pairs.sqlite");
+        let mut db = Database::open(&db_path).unwrap();
+        let a = db.create_source("pair-a", "pair-a").unwrap();
+        let b = db.create_source("pair-b", "pair-b").unwrap();
+        drop(db);
+        let cancel = AtomicBool::new(false);
+        let mut last = (0, 0);
+        let rows = count_all_pairs_parallel_controlled(&db_path, &[a,b], 2, &cancel, |done,total| {
+            last = (done,total);
+        }).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(last, (1,1));
+
+        let cancel = AtomicBool::new(true);
+        let result = count_all_pairs_parallel_controlled(&db_path, &[a,b], 2, &cancel, |_,_| {});
+        assert!(result.unwrap_err().to_string().contains("all-pairs comparison cancelled by user"));
+    }
+
+    #[test]
     fn warmup_honors_cancellation_before_scanning() {
         let dir = tempfile::tempdir().unwrap();
         let mut db = Database::open(&dir.path().join("warmup-cancel.sqlite")).unwrap();
