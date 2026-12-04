@@ -38,12 +38,12 @@ pub fn page_multi_matches(
     let count_sql = format!(
         "SELECT COUNT(*) FROM (
            SELECT value FROM records WHERE source_id IN ({marks})
-             AND (?1='' OR instr(value,?1)>0)
+             AND (?{}='' OR instr(value,?{})>0)
            GROUP BY value HAVING COUNT(DISTINCT source_id) >= 2
          )"
     );
-    let mut count_values = vec![Value::Text(filter.to_string())];
-    count_values.extend(ids.iter().cloned());
+    let mut count_values = ids.iter().cloned().collect::<Vec<_>>();
+    count_values.push(Value::Text(filter.to_string()));
     let total: i64 = conn.query_row(&count_sql, params_from_iter(count_values), |r| r.get(0))?;
 
     // Keep the search argument first, followed by source IDs.
@@ -81,4 +81,47 @@ pub fn page_multi_matches(
         rows.push(MultiMatchRow { value, sources: hits });
     }
     Ok((total.max(0) as u64, rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::Database;
+
+    #[test]
+    fn multi_source_groups_unique_values_and_preserves_every_source_hit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("multi.sqlite")).unwrap();
+        let a = db.create_source("alpha.csv", "alpha.csv").unwrap();
+        let b = db.create_source("beta.csv", "beta.csv").unwrap();
+        let c = db.create_source("gamma.csv", "gamma.csv").unwrap();
+        let x = "0000000000000000000000000000000000000001";
+        let y = "0000000000000000000000000000000000000002";
+        db.insert_batch(a, &[(x.into(), "raw-a".into(), 11, "legacy".into()), (y.into(), "raw-y".into(), 12, "hex".into())]).unwrap();
+        db.insert_batch(b, &[(x.into(), "raw-b".into(), 21, "address".into())]).unwrap();
+        db.insert_batch(c, &[(x.into(), "raw-c".into(), 31, "native_segwit".into())]).unwrap();
+
+        assert_eq!(count_multi_matches(&db.conn, &[a,b,c]).unwrap(), 1);
+        let (total, rows) = page_multi_matches(&db.conn, &[a,b,c], "", false, 10, 0).unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].value, x);
+        assert_eq!(rows[0].sources.len(), 3);
+        assert_eq!(rows[0].sources[0].record_no, 11);
+        assert!(rows[0].sources.iter().any(|hit| hit.source_name == "gamma.csv" && hit.field_name == "native_segwit"));
+    }
+
+    #[test]
+    fn multi_source_requires_two_distinct_sources_and_filters_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("multi-filter.sqlite")).unwrap();
+        let a = db.create_source("a", "a").unwrap();
+        let b = db.create_source("b", "b").unwrap();
+        let x = "000000000000000000000000000000000000000a";
+        db.insert_batch(a, &[(x.into(), x.into(), 1, "hex".into())]).unwrap();
+        db.insert_batch(b, &[(x.into(), x.into(), 2, "hex".into())]).unwrap();
+        assert!(count_multi_matches(&db.conn, &[a]).is_err());
+        assert_eq!(page_multi_matches(&db.conn, &[a,b], "000b", false, 10, 0).unwrap().0, 0);
+        assert_eq!(count_multi_matches(&db.conn, &[a,a,b]).unwrap(), 1);
+    }
 }
