@@ -1,5 +1,7 @@
 use anyhow::{bail, Result};
 use rusqlite::{params_from_iter, types::Value, Connection};
+use std::{path::Path, sync::{Arc, atomic::{AtomicUsize, Ordering}}, thread};
+use crate::{database::Database, matching};
 use crate::model::{MultiMatchRow, MultiSourceHit};
 
 fn selected_values(ids: &[i64]) -> Result<Vec<Value>> {
@@ -124,4 +126,57 @@ mod tests {
         assert_eq!(page_multi_matches(&db.conn, &[a,b], "000b", false, 10, 0).unwrap().0, 0);
         assert_eq!(count_multi_matches(&db.conn, &[a,a,b]).unwrap(), 1);
     }
+}
+
+/// Read a bounded number of indexed values to warm SQLite and the OS file cache.
+pub fn warm_source_indexes(conn: &Connection, source_ids: &[i64], max_rows_per_source: usize) -> Result<u64> {
+    let ids = selected_values(source_ids)?;
+    let mut total = 0u64;
+    for id in ids {
+        let mut stmt = conn.prepare(
+            "SELECT value FROM records INDEXED BY uq_records_source_value
+             WHERE source_id=?1 ORDER BY value LIMIT ?2"
+        )?;
+        let rows = stmt.query_map(rusqlite::params![id.as_integer().unwrap_or_default(), max_rows_per_source.min(5_000_000) as i64], |r| r.get::<_, String>(0))?;
+        for row in rows { let _ = row?; total += 1; }
+    }
+    Ok(total)
+}
+
+/// Run independent anchor-vs-source counts with a bounded number of SQLite readers.
+pub fn count_anchor_against_many_parallel(
+    database_path: &Path, anchor_id: i64, other_ids: &[i64], workers: usize,
+) -> Result<Vec<(i64, u64)>> {
+    let mut others = other_ids.iter().copied().filter(|id| *id != anchor_id).collect::<Vec<_>>();
+    others.sort_unstable();
+    others.dedup();
+    if others.len() > 200 { bail!("за один запуск можно сравнить не более 200 источников"); }
+    if others.is_empty() { bail!("выберите хотя бы один источник для сравнения"); }
+    let next = Arc::new(AtomicUsize::new(0));
+    let ids = Arc::new(others);
+    let path = database_path.to_path_buf();
+    let worker_count = workers.clamp(1, 4).min(ids.len());
+    let (tx, rx) = crossbeam_channel::unbounded();
+    thread::scope(|scope| {
+        for _ in 0..worker_count {
+            let next = Arc::clone(&next);
+            let ids = Arc::clone(&ids);
+            let path = path.clone();
+            let tx = tx.clone();
+            scope.spawn(move || loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&other) = ids.get(index) else { break; };
+                let result = (|| -> Result<u64> {
+                    let db = Database::open(&path)?;
+                    matching::count_matches(&db.conn, anchor_id, other)
+                })();
+                if tx.send((other, result)).is_err() { break; }
+            });
+        }
+    });
+    drop(tx);
+    let mut results = Vec::with_capacity(ids.len());
+    for (id, count) in rx { results.push((id, count?)); }
+    results.sort_by_key(|item| item.0);
+    Ok(results)
 }
