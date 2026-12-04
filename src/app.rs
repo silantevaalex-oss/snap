@@ -297,8 +297,7 @@ impl SnapshotApp{
             path.file_name().map(|name|name.to_string_lossy().into_owned()).unwrap_or_else(||"import".into())
         }else{self.source_name.clone()};
         let (tx,rx)=bounded(1);
-        self.import_rx=Some(rx);
-        self.import_stats=Arc::new(Mutex::new(ImportStats::default()));
+        self.import_rx=Some(rx);        self.import_stats=Arc::new(Mutex::new(ImportStats::default()));
         let progress=Arc::clone(&self.import_stats);
         self.import_cancel.store(false,Ordering::Relaxed);
         self.import_started=Some(Instant::now());
@@ -597,8 +596,7 @@ impl eframe::App for SnapshotApp{
                         ui.horizontal(|ui| {
                             if ui.add_enabled(ready && !busy && !self.file_path.trim().is_empty(), egui::Button::new("Проверить формат")).clicked() {
                                 self.start_diagnostics();
-                            }
-                            if ui.add_enabled(ready && !busy && self.diagnostic_passed, egui::Button::new("Импортировать проверенный файл")).clicked() {
+                            }                            if ui.add_enabled(ready && !busy && self.diagnostic_passed, egui::Button::new("Импортировать проверенный файл")).clicked() {
                                 self.start_import();
                                 if self.import_rx.is_some() { self.page = Page::Monitoring; }
                             }
@@ -784,10 +782,10 @@ impl eframe::App for SnapshotApp{
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.label("Применяется к следующему импорту; один парсер и один SQLite writer.");
                             ui.add(egui::Slider::new(&mut self.resource_settings.cpu_percent,25..=100).suffix("% CPU"));
-                            ui.add(egui::Slider::new(&mut self.resource_settings.batch_rows,1_000..=20_000).step_by(1_000).text("Строк в пакете"));
+                            ui.add(egui::Slider::new(&mut self.resource_settings.batch_rows,1_000..=20_000).step_by(1_000.0).text("Строк в пакете"));
                             ui.add(egui::Slider::new(&mut self.resource_settings.queue_batches,1..=4).text("Пакетов в очереди"));
-                            ui.add(egui::Slider::new(&mut self.resource_settings.memory_limit_mib,32..=256).step_by(16).text("Целевой бюджет RAM, MiB"));
-                            ui.add(egui::Slider::new(&mut self.resource_settings.disk_reserve_mib,256..=8192).step_by(256).text("Резерв диска, MiB"));
+                            ui.add(egui::Slider::new(&mut self.resource_settings.memory_limit_mib,32..=256).step_by(16.0).text("Целевой бюджет RAM, MiB"));
+                            ui.add(egui::Slider::new(&mut self.resource_settings.disk_reserve_mib,256..=8192).step_by(256.0).text("Резерв диска, MiB"));
                             if ui.add_enabled(!busy,egui::Button::new("Сохранить ограничения")).clicked() {
                                 self.resource_settings.clamp();
                                 let path=PathBuf::from(&self.data_dir).join("snapshot.resources.json");
