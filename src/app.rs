@@ -14,6 +14,13 @@ impl Page{
     ]}
 }
 
+type StartupResult = Result<(Database, Vec<DiscoveredFile>), String>;
+type ImportResult = Result<(Result<(ImportStats, String), String>, Database), String>;
+type DiagnosticResult = Result<(String, bool, String), String>;
+type MatchPageResult = Result<(u64, Vec<MatchRow>), String>;
+type MultiPageResult = Result<(u64, Vec<MultiMatchRow>), String>;
+type TextResult = Result<String, String>;
+
 pub struct SnapshotApp{
     page:Page,
     data_dir:String,
@@ -26,17 +33,17 @@ pub struct SnapshotApp{
     right_id:String,
     match_count:Option<u64>,
     status:String,
-    startup_rx:Option<Receiver<Result<(Database,Vec<DiscoveredFile>),String>>>,
-    import_rx:Option<Receiver<Result<(Result<(ImportStats,String),String>,Database),String>>>,
-    diagnostic_rx:Option<Receiver<Result<(String,bool,String),String>>>,
+    startup_rx:Option<Receiver<StartupResult>>,
+    import_rx:Option<Receiver<ImportResult>>,
+    diagnostic_rx:Option<Receiver<DiagnosticResult>>,
     diagnostic_passed:bool,
-    match_rx:Option<Receiver<Result<(u64,Vec<MatchRow>),String>>>,
-    multi_rx:Option<Receiver<Result<(u64,Vec<MultiMatchRow>),String>>>,
+    match_rx:Option<Receiver<MatchPageResult>>,
+    multi_rx:Option<Receiver<MultiPageResult>>,
     multi_selected:Vec<i64>,
     multi_count:Option<u64>,
     multi_preview:Vec<MultiMatchRow>,
     result_page_rx:Option<Receiver<Result<(u64,Vec<MatchRow>),String>>>,
-    export_rx:Option<Receiver<Result<String,String>>>,
+    export_rx:Option<Receiver<TextResult>>,
     import_stats:Arc<Mutex<ImportStats>>,
     export_path:String,
     diagnostic_report:String,
@@ -584,8 +591,8 @@ impl eframe::App for SnapshotApp{
                             ui.horizontal(|ui| {
                                 let path_response = ui.add(egui::TextEdit::singleline(&mut self.file_path).hint_text("Путь к CSV / TSV / JSONL / TXT / HEX").desired_width(460.0));
                                 if path_response.changed() { self.diagnostic_report.clear(); self.diagnostic_passed = false; }
-                                if ui.button("Обзор…").clicked() {
-                                    if let Some(p) = rfd::FileDialog::new().pick_file() {
+                                if ui.button("Обзор…").clicked()
+                                    && let Some(p) = rfd::FileDialog::new().pick_file() {
                                         self.file_path = p.display().to_string();
                                         self.diagnostic_report.clear();
                                         self.diagnostic_passed = false;
@@ -765,8 +772,9 @@ impl eframe::App for SnapshotApp{
                         ui.label("Файл экспорта");
                         ui.horizontal(|ui| {
                             ui.add(egui::TextEdit::singleline(&mut self.export_path).desired_width(f32::INFINITY));
-                            if ui.button("Папка…").clicked() {
-                                if let Some(p) = rfd::FileDialog::new().pick_folder() { self.export_path = p.join("matches.csv").display().to_string(); }
+                            if ui.button("Папка…").clicked()
+                                && let Some(p) = rfd::FileDialog::new().pick_folder() {
+                                self.export_path = p.join("matches.csv").display().to_string();
                             }
                         });
                         ui.horizontal(|ui| {
@@ -876,8 +884,9 @@ impl eframe::App for SnapshotApp{
                             ui.monospace(&self.data_dir);
                             let free = fs2::available_space(PathBuf::from(&self.data_dir).as_path()).unwrap_or(0);
                             ui.label(format!("Свободно: {:.1} GiB", free as f64 / 1073741824.0));
-                            if ui.add_enabled(!busy && self.startup_rx.is_none(), egui::Button::new("Изменить каталог…")).clicked() {
-                                if let Some(path) = rfd::FileDialog::new().pick_folder() { self.change_data_dir(path); }
+                            if ui.add_enabled(!busy && self.startup_rx.is_none(), egui::Button::new("Изменить каталог…")).clicked()
+                                && let Some(path) = rfd::FileDialog::new().pick_folder() {
+                                self.change_data_dir(path);
                             }
                         });
                         ui.add_space(10.0);
