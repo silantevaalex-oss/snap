@@ -251,7 +251,7 @@ impl SnapshotApp{
     }
 
     fn start_diagnostics(&mut self) {
-        if self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() {
+        if self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() {
             self.status = "Дождитесь завершения текущей операции".into();
             return;
         }
@@ -295,7 +295,7 @@ impl SnapshotApp{
     }
 
     fn start_import(&mut self){
-        if self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.export_rx.is_some() {
+        if self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.export_rx.is_some() {
             self.status="Дождитесь завершения сопоставления или экспорта".into();
             return;
         }
