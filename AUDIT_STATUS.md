@@ -2,7 +2,7 @@
 
 Audit date: 2026-12-04  
 Working branch: `snapshot-2.0-hardening`  
-Release status: **NOT VERIFIED / NOT RELEASE-READY**
+Release status: **DEVELOPMENT BUILD VERIFIED BY CI / NOT PRODUCTION-READY**
 
 This file is the single current status record. A GitHub commit or static source review is not proof of compilation, runtime correctness, or performance.
 
@@ -32,7 +32,7 @@ This file is the single current status record. A GitHub commit or static source 
 - Duplicate source imports are rejected using normalized, canonicalized paths; regression test covers equivalent path spellings.
 - Pre-import disk-space estimate, configurable data directory, import progress, counters, read speed and cancellation control.
 - Settings persists target RAM budget (32–256 MiB, used to scale batch rows), batch size, queue depth, CPU throttle and disk reserve. RAM is an estimated application buffer target, not a hard process-memory quota; CPU is cooperatively throttled, not OS-enforced.
-- Results page supports 100-row pagination, substring search, address-field filtering and ascending/descending sorting. Each row carries both source IDs, field names, record numbers and original imported address values; CSV/JSONL export includes this provenance.
+- Results page supports 100-row pagination, substring search, address-field filtering and ascending/descending sorting. Each row carries both source IDs, field names, record numbers and original imported address values; CSV/JSONL export includes this provenance.\n- Multi-source engine supports exact values shared by at least two selected sources, retains all provenance hits, and streams CSV/JSONL/TXT exports. UI currently previews only the first 100 multi-source results; pagination and multi-source filtering/sorting are not yet wired.\n- Multi-source engine includes bounded parallel anchor-vs-many and all-unordered-pairs count APIs (up to 200 selected sources, worker pool capped at four). The all-pairs API is not yet exposed in the UI.
 
 ## Incomplete requirements
 
@@ -42,7 +42,7 @@ This file is the single current status record. A GitHub commit or static source 
 - RAM control is a target estimate used to cap batch rows, not a hard OS process memory limit. CPU throttle is cooperative and approximate; there is no adaptive controller or OS CPU quota.
 
 ### Results and operations
-- Result filters cover address substring and imported address field; local_id is not retained as a separate indexed metadata column and multi-source comparison is not implemented.
+- Result filters cover address substring and imported address field; local_id is not retained as a separate indexed metadata column.\n- Multi-source comparison is available in the UI, but multi-source result pagination/filtering and all-pairs UI are incomplete. All-pairs and anchor-vs-many currently exist as backend APIs only.
 - Exports always include the full exact-match set for the selected pair, not only the currently filtered page/search view.
 - Match and export work in background threads, but there is no cancellation/progress channel for those operations.
 - Operation lifecycle journal (started/running/cancelled/failed/completed) is incomplete; the journal currently exposes import errors.
@@ -54,7 +54,7 @@ This file is the single current status record. A GitHub commit or static source 
 - Vendor/offline bundle is generated in Windows CI and uploaded as a short-lived artifact; prepare_offline.bat also creates dist/snapshot-offline-deps.zip locally after validating offline metadata, tests and release build.
 - Reproducible benchmarks cover TXT/CSV/JSONL and unique HEX import, exact-match count/pagination, and import system load with sampled process peak RSS/CPU. CI runs 10,000-row smoke scenarios; target-laptop performance measurements remain outstanding.
 - The current UI redesign and recent source changes must pass the active Windows CI and still require app runtime smoke tests.
-- No Windows x64 release EXE, portable ZIP, source ZIP, final TEST_REPORT or SHA256SUMS has been verified for this revision.
+- Windows x64 CI EXE and offline dependency ZIP were produced for commit `426700645342ca470666b1730f022e95a15a26ce`; EXE SHA-256 matched the artifact manifest. These are development artifacts, not the final portable/source release package.
 
 ## Verification performed in this environment
 
