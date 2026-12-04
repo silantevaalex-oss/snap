@@ -32,7 +32,8 @@ This file is the single current status record. A GitHub commit or static source 
 - Duplicate source imports are rejected using normalized, canonicalized paths; regression test covers equivalent path spellings.
 - Pre-import disk-space estimate, configurable data directory, import progress, counters, read speed and cancellation control.
 - Settings persists target RAM budget (32–256 MiB, used to scale batch rows), batch size, queue depth, CPU throttle and disk reserve. RAM is an estimated application buffer target, not a hard process-memory quota; CPU is cooperatively throttled, not OS-enforced.
-- Results page supports 100-row pagination, substring search, address-field filtering and ascending/descending sorting. Each row carries both source IDs, field names, record numbers and original imported address values; CSV/JSONL export includes this provenance.\n- Multi-source engine supports exact values shared by at least two selected sources, retains all provenance hits, and streams CSV/JSONL/TXT exports. UI currently previews only the first 100 multi-source results; pagination and multi-source filtering/sorting are not yet wired.\n- Multi-source engine includes bounded parallel anchor-vs-many and all-unordered-pairs count APIs (up to 200 selected sources, worker pool capped at four). The all-pairs API is not yet exposed in the UI.
+- Results page supports 100-row pagination, substring search, address-field filtering and ascending/descending sorting. Each row carries both source IDs, field names, record numbers and original imported address values; CSV/JSONL export includes this provenance.\n- Multi-source engine supports exact values shared by at least two selected sources, retains all provenance hits, and streams CSV/JSONL/TXT exports. UI provides 100-row pagination, substring filtering and ascending/descending sorting.
+- Multi-source index warmup runs in a background worker, reports row progress, caps the scan at 5,000,000 rows per source and supports cooperative cancellation. Source selection, import and data-directory changes are blocked while it runs; tests cover row limits, progress and cancellation.\n- Multi-source engine includes bounded parallel anchor-vs-many and all-unordered-pairs count APIs (up to 200 selected sources, worker pool capped at four). The all-pairs UI result table is paginated at 100 rows per page.
 
 ## Incomplete requirements
 
@@ -53,14 +54,14 @@ This file is the single current status record. A GitHub commit or static source 
 - Cargo.lock is generated and committed by Windows CI on branch pushes; locked test/build commands are used afterward.
 - Vendor/offline bundle is generated in Windows CI and uploaded as a short-lived artifact; prepare_offline.bat also creates dist/snapshot-offline-deps.zip locally after validating offline metadata, tests and release build.
 - Reproducible benchmarks cover TXT/CSV/JSONL and unique HEX import, exact-match count/pagination, and import system load with sampled process peak RSS/CPU. CI runs 10,000-row smoke scenarios; target-laptop performance measurements remain outstanding.
-- The current UI redesign and recent source changes must pass Windows CI and still require app runtime smoke tests. CI run 47346106167 passed formatting, whitespace, test compilation and all tests, then failed strict Clippy on a spacing-only lint (`self.multi_descending=!self.multi_descending`); the lint was fixed in the subsequent commit and requires a fresh CI run.
+- The current UI redesign and recent source changes must pass Windows CI and still require app runtime smoke tests. CI run 47350058246 passed formatting, whitespace, test compilation, all tests and strict Clippy, but its release build was cancelled when newer commits were pushed. The subsequent warmup implementation and tests require a fresh full CI run.
 - Windows x64 CI EXE and offline dependency ZIP were produced for commit `426700645342ca470666b1730f022e95a15a26ce`; EXE SHA-256 matched the artifact manifest. These are development artifacts, not the final portable/source release package.
 
 ## Verification performed in this environment
 
 - Reviewed the committed Rust source, importer, database, diagnostics, matching and build/package scripts.
 - Performed source-level consistency checks while editing the UI and asynchronous operation flow.
-- Windows CI has generated Cargo.lock and is being used for formatting, compilation, unit tests, clippy, release build and benchmark smoke tests. The active run result is recorded separately; do not infer success until every step completes.
+- Windows CI has generated Cargo.lock. The latest warmup changes have not yet completed a full CI run; do not infer success until formatting, compilation, unit tests, Clippy, release build and benchmark smoke tests all complete.
 - No claim is made that the current source compiles, passes tests, launches correctly, survives minimize/restore, or meets performance targets.
 
 ## Release gate
