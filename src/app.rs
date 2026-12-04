@@ -597,7 +597,6 @@ impl eframe::App for SnapshotApp{
                                         self.diagnostic_report.clear();
                                         self.diagnostic_passed = false;
                                     }
-                                }
                             });
                             ui.horizontal(|ui| {
                                 ui.label("Имя источника");
