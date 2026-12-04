@@ -408,6 +408,32 @@ mod warmup_tests {
     }
 
     #[test]
+    fn multi_export_reports_progress_and_removes_partial_file_on_cancel() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("export.sqlite")).unwrap();
+        let a = db.create_source("export-a", "export-a").unwrap();
+        let b = db.create_source("export-b", "export-b").unwrap();
+        let value = "0000000000000000000000000000000000000001".to_string();
+        db.insert_batch(a, &[(value.clone(), value.clone(), 1, "legacy".into())]).unwrap();
+        db.insert_batch(b, &[(value.clone(), value.clone(), 2, "legacy".into())]).unwrap();
+        let path = dir.path().join("matches.jsonl");
+        let cancel = AtomicBool::new(false);
+        let mut last = (0, 0);
+        let count = export_multi_matches_controlled(&db.conn, &[a,b], &path, "jsonl", &cancel, |done,total| {
+            last = (done,total);
+        }).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(last, (1,1));
+        assert!(path.exists());
+
+        let cancelled_path = dir.path().join("cancelled.csv");
+        let cancel = AtomicBool::new(true);
+        let result = export_multi_matches_controlled(&db.conn, &[a,b], &cancelled_path, "csv", &cancel, |_,_| {});
+        assert!(result.unwrap_err().to_string().contains("export cancelled by user"));
+        assert!(!cancelled_path.exists());
+    }
+
+    #[test]
     fn warmup_honors_cancellation_before_scanning() {
         let dir = tempfile::tempdir().unwrap();
         let mut db = Database::open(&dir.path().join("warmup-cancel.sqlite")).unwrap();
