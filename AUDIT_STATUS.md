@@ -42,7 +42,7 @@ This file is the single current status record. A GitHub commit or static source 
 - RAM control is a target estimate used to cap batch rows, not a hard OS process memory limit. CPU throttle is cooperative and approximate; there is no adaptive controller or OS CPU quota.
 
 ### Results and operations
-- Result filters cover address substring and imported address field; local_id is not retained as a separate indexed metadata column.\n- Multi-source comparison is available in the UI, but multi-source result pagination/filtering and all-pairs UI are incomplete. All-pairs and anchor-vs-many currently exist as backend APIs only.
+- Result filters cover address substring and imported address field; local_id is not retained as a separate indexed metadata column.\n- Multi-source comparison, pagination/filtering/sorting and all-pairs count table are available in the UI. The all-pairs result table currently renders the complete pair set in a scroll area; it still needs pagination for large selections (up to 19,900 pairs).
 - Exports always include the full exact-match set for the selected pair, not only the currently filtered page/search view.
 - Match and export work in background threads, but there is no cancellation/progress channel for those operations.
 - Operation lifecycle journal (started/running/cancelled/failed/completed) is incomplete; the journal currently exposes import errors.
@@ -53,7 +53,7 @@ This file is the single current status record. A GitHub commit or static source 
 - Cargo.lock is generated and committed by Windows CI on branch pushes; locked test/build commands are used afterward.
 - Vendor/offline bundle is generated in Windows CI and uploaded as a short-lived artifact; prepare_offline.bat also creates dist/snapshot-offline-deps.zip locally after validating offline metadata, tests and release build.
 - Reproducible benchmarks cover TXT/CSV/JSONL and unique HEX import, exact-match count/pagination, and import system load with sampled process peak RSS/CPU. CI runs 10,000-row smoke scenarios; target-laptop performance measurements remain outstanding.
-- The current UI redesign and recent source changes must pass the active Windows CI and still require app runtime smoke tests.
+- The current UI redesign and recent source changes must pass Windows CI and still require app runtime smoke tests. CI run 47346106167 passed formatting, whitespace, test compilation and all tests, then failed strict Clippy on a spacing-only lint (`self.multi_descending=!self.multi_descending`); the lint was fixed in the subsequent commit and requires a fresh CI run.
 - Windows x64 CI EXE and offline dependency ZIP were produced for commit `426700645342ca470666b1730f022e95a15a26ce`; EXE SHA-256 matched the artifact manifest. These are development artifacts, not the final portable/source release package.
 
 ## Verification performed in this environment
