@@ -44,6 +44,7 @@ pub fn count_matches(conn:&Connection,left:i64,right:i64)->Result<u64>{
 }
 
 /// Return one bounded page of exact matches, with optional substring filtering.
+#[allow(clippy::too_many_arguments)]
 pub fn page_matches(
     conn: &Connection,
     left: i64,
