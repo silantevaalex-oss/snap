@@ -783,7 +783,7 @@ impl eframe::App for SnapshotApp{
                                     }
                                     let sort_label=if self.multi_descending {"Сортировка: Я → А"} else {"Сортировка: А → Я"};
                                     if ui.add_enabled(!busy,egui::Button::new(sort_label)).clicked() {
-                                        self.multi_descending=!self.multi_descending;
+                                        self.multi_descending = !self.multi_descending;
                                         self.multi_page=0;
                                         self.request_multi_page();
                                     }
