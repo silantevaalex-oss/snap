@@ -150,16 +150,16 @@ pub fn import_file_with_progress(
         parsed
     });
     if let Err(error) = import_result {
-        // A failed or cancelled import must never leave a partial dataset
-        // visible as a selectable source. Deleting the source cascades to
-        // every committed batch, checkpoint, and journal entry.
-        db.delete_source(source_id)?;
-        stats.records_inserted = 0;
-        stats.duplicates = 0;
-        stats.bytes_read=byte_counter.load(Ordering::Relaxed);
-        stats.finished=true;
-        stats.message=format!("Import rolled back: {error}");
-        publish_progress(&stats,&progress,&byte_counter);
+        // Keep committed batches so the same fingerprint can be replayed
+        // idempotently after cancellation, a disk-space guard, or an I/O error.
+        // The next import starts at byte zero; the unique source/value index
+        // prevents duplicates while allowing the missing tail to be inserted.
+        let status = if cancel.load(Ordering::Relaxed) { "paused" } else { "failed" };
+        db.set_source_status(source_id, status)?;
+        stats.bytes_read = byte_counter.load(Ordering::Relaxed);
+        stats.finished = true;
+        stats.message = format!("Import {status}; committed batches were preserved: {error}");
+        publish_progress(&stats, &progress, &byte_counter);
         return Err(error);
     }
     stats.bytes_read = byte_counter.load(Ordering::Relaxed);
