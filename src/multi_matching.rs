@@ -183,3 +183,67 @@ pub fn count_anchor_against_many_parallel(
     results.sort_by_key(|item| item.0);
     Ok(results)
 }
+
+/// Stream complete multi-source matches to a file; never buffers the complete result set.
+pub fn export_multi_matches(conn: &Connection, source_ids: &[i64], path: &Path, format: &str) -> Result<u64> {
+    use std::{fs::OpenOptions, io::{BufWriter, Write}};
+    let ids = selected_values(source_ids)?;
+    let marks = placeholders(1, ids.len());
+    let sql = format!(
+        "SELECT r.value,s.id,s.name,r.field_name,r.record_no,r.raw_value
+         FROM records r JOIN sources s ON s.id=r.source_id
+         WHERE r.source_id IN ({marks})
+           AND r.value IN (SELECT value FROM records WHERE source_id IN ({marks})
+                           GROUP BY value HAVING COUNT(DISTINCT source_id)>=2)
+         ORDER BY r.value,s.name,r.record_no"
+    );
+    let mut args=ids.clone(); args.extend(ids.iter().cloned());
+    let mut statement=conn.prepare(&sql)?;
+    let mut rows=statement.query(params_from_iter(args))?;
+    let file=OpenOptions::new().write(true).create_new(true).open(path)?;
+    let mut guard=ExportGuard{path:path.to_path_buf(),keep:false};
+    let count=match format {
+        "jsonl" => {
+            let mut out=BufWriter::new(file);
+            let mut current=String::new(); let mut hits=Vec::<serde_json::Value>::new(); let mut count=0u64;
+            while let Some(row)=rows.next()? {
+                let value:String=row.get(0)?;
+                if !current.is_empty() && current!=value {
+                    serde_json::to_writer(&mut out,&serde_json::json!({"value":current,"sources":hits}))?;
+                    out.write_all(b"\n")?; count+=1; hits=Vec::new();
+                }
+                current=value;
+                hits.push(serde_json::json!({"source_id":row.get::<_,i64>(1)?,"source_name":row.get::<_,String>(2)?,
+                    "field":row.get::<_,String>(3)?,"record_no":row.get::<_,i64>(4)?,"raw_value":row.get::<_,String>(5)?}));
+            }
+            if !current.is_empty() {
+                serde_json::to_writer(&mut out,&serde_json::json!({"value":current,"sources":hits}))?;
+                out.write_all(b"\n")?; count+=1;
+            }
+            out.flush()?; count
+        }
+        "txt" => {
+            let mut out=BufWriter::new(file); let mut previous=String::new(); let mut count=0u64;
+            while let Some(row)=rows.next()? {
+                let value:String=row.get(0)?;
+                if value!=previous { writeln!(out,"{value}")?; previous=value; count+=1; }
+            }
+            out.flush()?; count
+        }
+        "csv" => {
+            let mut out=csv::Writer::from_writer(file);
+            out.write_record(["value","source_id","source_name","field","record_no","raw_value"])?;
+            let mut count=0u64;
+            while let Some(row)=rows.next()? {
+                out.write_record([row.get::<_,String>(0)?,row.get::<_,i64>(1)?.to_string(),row.get::<_,String>(2)?,
+                    row.get::<_,String>(3)?,row.get::<_,i64>(4)?.to_string(),row.get::<_,String>(5)?])?;
+                count+=1;
+            }
+            out.flush()?; count
+        }
+        _ => bail!("неподдерживаемый формат экспорта: {format}"),
+    };
+    guard.keep=true; Ok(count)
+}
+struct ExportGuard { path: std::path::PathBuf, keep: bool }
+impl Drop for ExportGuard { fn drop(&mut self) { if !self.keep { let _=std::fs::remove_file(&self.path); } } }
