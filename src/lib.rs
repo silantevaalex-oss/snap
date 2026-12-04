@@ -9,3 +9,5 @@ pub mod normalize;
 pub mod diagnostics;
 
 pub mod resources;
+
+pub mod multi_matching;
