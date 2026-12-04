@@ -65,7 +65,7 @@ jobs:
         run: cargo build --locked --release
 
       - name: Run executable matching self-test
-        run: .\\target\\release\\snapshot.exe --test-matching
+        run: target/release/snapshot.exe --test-matching
 
       - name: Benchmark smoke tests
         if: success()
