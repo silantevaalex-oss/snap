@@ -2,7 +2,7 @@ use eframe::egui;
 use std::{path::PathBuf, sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}}, thread, time::Instant};
 use crossbeam_channel::{bounded,Receiver,TryRecvError};
 
-use crate::{database::Database, discovery::{discover_known_sources, DiscoveredFile}, importer, matching, diagnostics, model::{ImportStats,SourceInfo,MatchRow}, resources::ResourceSettings};
+use crate::{database::Database, discovery::{discover_known_sources, DiscoveredFile}, importer, matching, diagnostics, model::{ImportStats,SourceInfo,MatchRow,MultiMatchRow}, resources::ResourceSettings};
 
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Page{Overview,Import,Matching,Results,Monitoring,Journal,Settings}
@@ -31,6 +31,10 @@ pub struct SnapshotApp{
     diagnostic_rx:Option<Receiver<Result<(String,bool,String),String>>>,
     diagnostic_passed:bool,
     match_rx:Option<Receiver<Result<(u64,Vec<MatchRow>),String>>>,
+    multi_rx:Option<Receiver<Result<(u64,Vec<MultiMatchRow>),String>>>,
+    multi_selected:Vec<i64>,
+    multi_count:Option<u64>,
+    multi_preview:Vec<MultiMatchRow>,
     result_page_rx:Option<Receiver<Result<(u64,Vec<MatchRow>),String>>>,
     export_rx:Option<Receiver<Result<String,String>>>,
     import_stats:Arc<Mutex<ImportStats>>,
@@ -68,7 +72,7 @@ impl SnapshotApp{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
             db:None,sources:vec![],discovered_files:vec![],startup_rx:Some(startup_rx),
             left_id:String::new(),right_id:String::new(),match_count:None,
-            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,result_page_rx:None,export_rx:None,
+            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,multi_selected:vec![],multi_count:None,multi_preview:vec![],result_page_rx:None,export_rx:None,
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
             diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_entries:vec![],
@@ -394,6 +398,27 @@ impl eframe::App for SnapshotApp{
             Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             None=>{}
         }
+        let multi_poll=self.multi_rx.as_ref().map(|rx|rx.try_recv());
+        match multi_poll {
+            Some(Ok(Ok((count,rows))))=>{
+                self.multi_count=Some(count);
+                self.multi_preview=rows;
+                self.multi_rx=None;
+                self.status=format!("Multi-source завершён · {count} уникальных пересечений");
+            }
+            Some(Ok(Err(error)))=>{
+                self.multi_rx=None;
+                self.multi_count=None;
+                self.multi_preview.clear();
+                self.status=format!("Ошибка multi-source: {error}");
+            }
+            Some(Err(TryRecvError::Disconnected))=>{
+                self.multi_rx=None;
+                self.status="Поток multi-source завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None=>{}
+        }
         let result_page_poll = self.result_page_rx.as_ref().map(|rx| rx.try_recv());
         match result_page_poll {
             Some(Ok(Ok((count, rows)))) => {
@@ -463,7 +488,7 @@ impl eframe::App for SnapshotApp{
             }
             None => {}
         }
-        let busy = self.import_rx.is_some() || self.match_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some();
+        let busy = self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some();
         let records: i64 = self.sources.iter().map(|s| s.record_count).sum();
         let ready = self.db.is_some();
         egui::Panel::top("top").show(ui, |ui| {
@@ -644,6 +669,60 @@ impl eframe::App for SnapshotApp{
                                     let _ = tx.send(result);
                                 });
                                 self.page = Page::Results;
+                            }
+                        });
+                        ui.add_space(14.0);
+                        ui.heading("Сопоставление нескольких источников");
+                        ui.label("Отметьте от 2 до 200 наборов. Результат содержит уникальные значения, присутствующие минимум в двух источниках.");
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Выбрать все").clicked() {
+                                    self.multi_selected = sources.iter().take(200).map(|s| s.id).collect();
+                                }
+                                if ui.small_button("Снять выбор").clicked() { self.multi_selected.clear(); }
+                                ui.label(format!("Выбрано: {} / 200", self.multi_selected.len()));
+                            });
+                            egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                                for source in &sources {
+                                    let mut selected = self.multi_selected.contains(&source.id);
+                                    if ui.checkbox(&mut selected, format!("{} · {} записей · #{}",source.name,source.record_count,source.id)).changed() {
+                                        if selected && self.multi_selected.len() < 200 { self.multi_selected.push(source.id); }
+                                        if !selected { self.multi_selected.retain(|id| *id != source.id); }
+                                    }
+                                }
+                            });
+                            if ui.add_enabled(self.multi_selected.len()>=2 && !busy,egui::Button::new("Сопоставить выбранные источники")).clicked() {
+                                let ids=self.multi_selected.clone();
+                                let path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+                                let (tx,rx)=bounded(1);
+                                self.multi_rx=Some(rx);
+                                self.multi_count=None;
+                                self.multi_preview.clear();
+                                self.status="Выполняется multi-source сопоставление…".into();
+                                thread::spawn(move||{
+                                    let result=(||->anyhow::Result<(u64,Vec<MultiMatchRow>)>{
+                                        let db=Database::open(&path)?;
+                                        for id in &ids { if !db.source_exists(*id)? { anyhow::bail!("источник #{id} не существует"); } }
+                                        crate::multi_matching::page_multi_matches(&db.conn,&ids,"",false,100,0)
+                                    })().map_err(|e|e.to_string());
+                                    let _=tx.send(result);
+                                });
+                            }
+                            if let Some(count)=self.multi_count {
+                                ui.strong(format!("Найдено уникальных пересечений: {count}"));
+                                egui::ScrollArea::vertical().max_height(280.0).show(ui,|ui|{
+                                    for row in &self.multi_preview {
+                                        ui.monospace(&row.value);
+                                        ui.label(egui::RichText::new(format!("Совпало в {} источниках",row.sources.len())).small());
+                                        for hit in &row.sources {
+                                            ui.label(egui::RichText::new(format!("{} · {} · запись {} · {}",hit.source_name,hit.field_name,hit.record_no,hit.raw_value)).small().color(egui::Color32::from_gray(145)));
+                                        }
+                                        ui.separator();
+                                    }
+                                });
+                                if count>self.multi_preview.len() as u64 {
+                                    ui.label(format!("Показаны первые {} из {}. Полная пагинация и экспорт multi-source будут добавлены после проверки этого этапа.",self.multi_preview.len(),count));
+                                }
                             }
                         });
                         ui.add_space(10.0);
