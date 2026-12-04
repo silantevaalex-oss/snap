@@ -476,7 +476,7 @@ mod bounded_reader_tests {
     fn cancelled_import_keeps_source_and_can_be_replayed() {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("addresses.txt");
-        std::fs::write(&input, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT\\n").unwrap();
+        std::fs::write(&input, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT\n").unwrap();
         let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
 
         let cancel = Arc::new(AtomicBool::new(true));
