@@ -1,5 +1,5 @@
 use snapshot::{database::Database, importer};
-use std::{fs, path::PathBuf, sync::{Arc, atomic::{AtomicBool,Ordering}}, thread, time::{Duration,Instant}};
+use std::{fs, path::PathBuf, sync::{Arc, atomic::AtomicBool}, thread, time::{Duration,Instant}};
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
 fn main() {
