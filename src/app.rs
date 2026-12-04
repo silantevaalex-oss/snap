@@ -42,7 +42,7 @@ pub struct SnapshotApp{
     multi_selected:Vec<i64>,
     multi_count:Option<u64>,
     multi_preview:Vec<MultiMatchRow>,
-    result_page_rx:Option<Receiver<Result<(u64,Vec<MatchRow>),String>>>,
+    result_page_rx:Option<Receiver<MatchPageResult>>,
     export_rx:Option<Receiver<TextResult>>,
     import_stats:Arc<Mutex<ImportStats>>,
     export_path:String,
@@ -627,7 +627,8 @@ impl eframe::App for SnapshotApp{
                         ui.horizontal(|ui| {
                             if ui.add_enabled(ready && !busy && !self.file_path.trim().is_empty(), egui::Button::new("Проверить формат")).clicked() {
                                 self.start_diagnostics();
-                            }                            if ui.add_enabled(ready && !busy && self.diagnostic_passed, egui::Button::new("Импортировать проверенный файл")).clicked() {
+                            }
+                            if ui.add_enabled(ready && !busy && self.diagnostic_passed, egui::Button::new("Импортировать проверенный файл")).clicked() {
                                 self.start_import();
                                 if self.import_rx.is_some() { self.page = Page::Monitoring; }
                             }
