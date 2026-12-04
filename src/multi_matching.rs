@@ -214,7 +214,7 @@ pub fn count_all_pairs_parallel_controlled(
     let total = pairs.len();
     let mut results = Vec::with_capacity(total);
     progress(0, total);
-    thread::scope(|scope| {
+    thread::scope(|scope| -> Result<()> {
         for _ in 0..worker_count {
             let next = Arc::clone(&next);
             let pairs = Arc::clone(&pairs);
@@ -240,7 +240,8 @@ pub fn count_all_pairs_parallel_controlled(
             results.push((left, right, count?));
             progress(results.len(), total);
         }
-    });
+        Ok(())
+    })?;
     if cancel.load(Ordering::Relaxed) { bail!("all-pairs comparison cancelled by user"); }
     results.sort_by_key(|item| (item.0, item.1));
     Ok(results)
