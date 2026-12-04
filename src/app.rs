@@ -720,8 +720,32 @@ impl eframe::App for SnapshotApp{
                                         ui.separator();
                                     }
                                 });
+                                ui.horizontal(|ui| {
+                                    for (label,format) in [("CSV","csv"),("JSONL","jsonl"),("TXT","txt")] {
+                                        if ui.add_enabled(!busy,egui::Button::new(format!("Экспорт {label}"))).clicked() {
+                                            let ids=self.multi_selected.clone();
+                                            let db_path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+                                            let mut path=PathBuf::from(self.export_path.trim());
+                                            path.set_extension(format);
+                                            let format=format.to_string();
+                                            let (tx,rx)=bounded(1);
+                                            self.export_rx=Some(rx);
+                                            self.status=format!("Экспорт multi-source {format}…");
+                                            thread::spawn(move||{
+                                                let result=(||->anyhow::Result<String>{
+                                                    let db=Database::open(&db_path)?;
+                                                    if let Some(parent)=path.parent().filter(|p|!p.as_os_str().is_empty()){std::fs::create_dir_all(parent)?;}
+                                                    if db.is_source_path(&path)? {anyhow::bail!("нельзя перезаписать исходный файл");}
+                                                    let n=crate::multi_matching::export_multi_matches(&db.conn,&ids,&path,&format)?;
+                                                    Ok(format!("Multi-source экспортировано {n} значений · {}",path.display()))
+                                                })().map_err(|e|e.to_string());
+                                                let _=tx.send(result);
+                                            });
+                                        }
+                                    }
+                                });
                                 if count>self.multi_preview.len() as u64 {
-                                    ui.label(format!("Показаны первые {} из {}. Полная пагинация и экспорт multi-source будут добавлены после проверки этого этапа.",self.multi_preview.len(),count));
+                                    ui.label(format!("На экране первые {} из {}. Экспорт выгружает полный набор потоково.",self.multi_preview.len(),count));
                                 }
                             }
                         });
