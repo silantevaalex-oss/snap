@@ -473,6 +473,44 @@ fn import_delimited<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,delim
 mod bounded_reader_tests {
     use super::*;
     #[test]
+    fn cancelled_import_keeps_source_and_can_be_replayed() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("addresses.txt");
+        std::fs::write(&input, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT\\n").unwrap();
+        let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+
+        let cancel = Arc::new(AtomicBool::new(true));
+        let result = import_file_with_progress(
+            &mut db,
+            &input,
+            "fixture",
+            Arc::new(Mutex::new(ImportStats::default())),
+            Arc::clone(&cancel),
+        );
+        assert!(result.is_err());
+        let sources = db.sources().unwrap();
+        assert_eq!(sources.len(), 1);
+        let source_id = sources[0].id;
+        let status: String = db.conn.query_row(
+            "SELECT status FROM sources WHERE id=?1",
+            [source_id],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(status, "paused");
+
+        cancel.store(false, Ordering::Relaxed);
+        let resumed = import_file_with_progress(
+            &mut db,
+            &input,
+            "fixture",
+            Arc::new(Mutex::new(ImportStats::default())),
+            cancel,
+        ).unwrap();
+        assert_eq!(resumed.source_id, source_id);
+        assert_eq!(db.sources().unwrap()[0].record_count, 1);
+    }
+
+    #[test]
     fn oversized_line_is_discarded_without_consuming_the_next_line() {
         let mut input=vec![b'x';MAX_LINE_BYTES+128];
         input.extend_from_slice(b"\nvalid\n");
