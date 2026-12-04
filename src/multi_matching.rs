@@ -185,6 +185,18 @@ pub fn count_anchor_against_many_parallel(
 pub fn count_all_pairs_parallel(
     database_path: &Path, source_ids: &[i64], workers: usize,
 ) -> Result<Vec<(i64, i64, u64)>> {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    count_all_pairs_parallel_controlled(database_path, source_ids, workers, &cancel, |_, _| {})
+}
+
+/// Compare every unordered pair with bounded readers, progress and cooperative cancellation.
+pub fn count_all_pairs_parallel_controlled(
+    database_path: &Path,
+    source_ids: &[i64],
+    workers: usize,
+    cancel: &std::sync::atomic::AtomicBool,
+    mut progress: impl FnMut(usize, usize),
+) -> Result<Vec<(i64, i64, u64)>> {
     let mut ids = source_ids.to_vec();
     ids.sort_unstable();
     ids.dedup();
@@ -199,15 +211,20 @@ pub fn count_all_pairs_parallel(
     let path = database_path.to_path_buf();
     let worker_count = workers.clamp(1, 4).min(pairs.len());
     let (tx, rx) = crossbeam_channel::unbounded();
+    let total = pairs.len();
+    let mut results = Vec::with_capacity(total);
+    progress(0, total);
     thread::scope(|scope| {
         for _ in 0..worker_count {
             let next = Arc::clone(&next);
             let pairs = Arc::clone(&pairs);
             let path = path.clone();
             let tx = tx.clone();
+            let cancel = cancel;
             scope.spawn(move || {
                 let db = Database::open(&path);
                 loop {
+                    if cancel.load(Ordering::Relaxed) { break; }
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     let Some(&(left, right)) = pairs.get(index) else { break; };
                     let result = match &db {
@@ -218,10 +235,13 @@ pub fn count_all_pairs_parallel(
                 }
             });
         }
+        drop(tx);
+        for (left, right, count) in rx {
+            results.push((left, right, count?));
+            progress(results.len(), total);
+        }
     });
-    drop(tx);
-    let mut results = Vec::with_capacity(pairs.len());
-    for (left, right, count) in rx { results.push((left, right, count?)); }
+    if cancel.load(Ordering::Relaxed) { bail!("all-pairs comparison cancelled by user"); }
     results.sort_by_key(|item| (item.0, item.1));
     Ok(results)
 }
