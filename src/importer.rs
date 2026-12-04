@@ -274,6 +274,7 @@ fn read_bounded_line<R:BufRead>(reader:&mut R,line:&mut Vec<u8>)->std::io::Resul
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn import_lines<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,fmt:Format,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
     let mut reader=BufReader::with_capacity(1024*1024,reader);
     let mut line=Vec::with_capacity(4096);
@@ -326,7 +327,7 @@ fn import_jsonl<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,stats:&mu
         if cancel.load(Ordering::Relaxed) { return Err(anyhow!("import cancelled by user")); }
         let Some(valid_line)=read_bounded_line(&mut reader,&mut line)? else {break};
         no+=1;
-        if no % 4096 == 0 { publish_progress(stats,progress,bytes); }
+        if no.is_multiple_of(4096) { publish_progress(stats,progress,bytes); }
         throttle_parser(no);
         if !valid_line {
             stats.records_read += 1;
