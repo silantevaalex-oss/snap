@@ -228,6 +228,19 @@ pub fn count_all_pairs_parallel(
 
 /// Stream complete multi-source matches to a file; never buffers the complete result set.
 pub fn export_multi_matches(conn: &Connection, source_ids: &[i64], path: &Path, format: &str) -> Result<u64> {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    export_multi_matches_controlled(conn, source_ids, path, format, &cancel, |_, _| {})
+}
+
+/// Cancellable streaming export with row-level progress; incomplete files are removed.
+pub fn export_multi_matches_controlled(
+    conn: &Connection,
+    source_ids: &[i64],
+    path: &Path,
+    format: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<u64> {
     use std::{fs::OpenOptions, io::{BufWriter, Write}};
     let ids = selected_values(source_ids)?;
     let marks = placeholders(1, ids.len());
@@ -240,6 +253,13 @@ pub fn export_multi_matches(conn: &Connection, source_ids: &[i64], path: &Path, 
          ORDER BY r.value,s.name,r.record_no"
     );
     let mut args=ids.clone(); args.extend(ids.iter().cloned());
+    let total_sql = format!(
+        "SELECT COUNT(*) FROM (SELECT value FROM records WHERE source_id IN ({marks})
+         GROUP BY value HAVING COUNT(DISTINCT source_id)>=2)",
+        marks = placeholders(1, ids.len())
+    );
+    let total: i64 = conn.query_row(&total_sql, params_from_iter(ids.clone()), |row| row.get(0))?;
+    let total = total.max(0) as u64;
     let mut statement=conn.prepare(&sql)?;
     let mut rows=statement.query(params_from_iter(args))?;
     let file=OpenOptions::new().write(true).create_new(true).open(path)?;
@@ -249,10 +269,11 @@ pub fn export_multi_matches(conn: &Connection, source_ids: &[i64], path: &Path, 
             let mut out=BufWriter::new(file);
             let mut current=String::new(); let mut hits=Vec::<serde_json::Value>::new(); let mut count=0u64;
             while let Some(row)=rows.next()? {
+                if cancel.load(Ordering::Relaxed) { bail!("export cancelled by user"); }
                 let value:String=row.get(0)?;
                 if !current.is_empty() && current!=value {
                     serde_json::to_writer(&mut out,&serde_json::json!({"value":current,"sources":hits}))?;
-                    out.write_all(b"\n")?; count+=1; hits=Vec::new();
+                    out.write_all(b"\n")?; count+=1; progress(count,total); hits=Vec::new();
                 }
                 current=value;
                 hits.push(serde_json::json!({"source_id":row.get::<_,i64>(1)?,"source_name":row.get::<_,String>(2)?,
@@ -260,15 +281,16 @@ pub fn export_multi_matches(conn: &Connection, source_ids: &[i64], path: &Path, 
             }
             if !current.is_empty() {
                 serde_json::to_writer(&mut out,&serde_json::json!({"value":current,"sources":hits}))?;
-                out.write_all(b"\n")?; count+=1;
+                out.write_all(b"\n")?; count+=1; progress(count,total);
             }
             out.flush()?; count
         }
         "txt" => {
             let mut out=BufWriter::new(file); let mut previous=String::new(); let mut count=0u64;
             while let Some(row)=rows.next()? {
+                if cancel.load(Ordering::Relaxed) { bail!("export cancelled by user"); }
                 let value:String=row.get(0)?;
-                if value!=previous { writeln!(out,"{value}")?; previous=value; count+=1; }
+                if value!=previous { writeln!(out,"{value}")?; previous=value; count+=1; progress(count,total); }
             }
             out.flush()?; count
         }
@@ -277,14 +299,18 @@ pub fn export_multi_matches(conn: &Connection, source_ids: &[i64], path: &Path, 
             out.write_record(["value","source_id","source_name","field","record_no","raw_value"])?;
             let mut count=0u64;
             while let Some(row)=rows.next()? {
+                if cancel.load(Ordering::Relaxed) { bail!("export cancelled by user"); }
                 out.write_record([row.get::<_,String>(0)?,row.get::<_,i64>(1)?.to_string(),row.get::<_,String>(2)?,
                     row.get::<_,String>(3)?,row.get::<_,i64>(4)?.to_string(),row.get::<_,String>(5)?])?;
                 count+=1;
+                if count.is_multiple_of(1024) || count==total { progress(count,total); }
             }
             out.flush()?; count
         }
         _ => bail!("неподдерживаемый формат экспорта: {format}"),
     };
+    if cancel.load(Ordering::Relaxed) { bail!("export cancelled by user"); }
+    progress(count,total);
     guard.keep=true; Ok(count)
 }
 struct ExportGuard { path: std::path::PathBuf, keep: bool }
