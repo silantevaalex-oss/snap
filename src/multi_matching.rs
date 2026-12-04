@@ -124,14 +124,17 @@ pub fn count_anchor_against_many_parallel(
             let ids = Arc::clone(&ids);
             let path = path.clone();
             let tx = tx.clone();
-            scope.spawn(move || loop {
-                let index = next.fetch_add(1, Ordering::Relaxed);
-                let Some(&other) = ids.get(index) else { break; };
-                let result = (|| -> Result<u64> {
-                    let db = Database::open(&path)?;
-                    matching::count_matches(&db.conn, anchor_id, other)
-                })();
-                if tx.send((other, result)).is_err() { break; }
+            scope.spawn(move || {
+                let db = Database::open(&path);
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&other) = ids.get(index) else { break; };
+                    let result = match &db {
+                        Ok(db) => matching::count_matches(&db.conn, anchor_id, other),
+                        Err(error) => Err(anyhow::anyhow!(error.to_string())),
+                    };
+                    if tx.send((other, result)).is_err() { break; }
+                }
             });
         }
     });
@@ -166,14 +169,17 @@ pub fn count_all_pairs_parallel(
             let pairs = Arc::clone(&pairs);
             let path = path.clone();
             let tx = tx.clone();
-            scope.spawn(move || loop {
-                let index = next.fetch_add(1, Ordering::Relaxed);
-                let Some(&(left, right)) = pairs.get(index) else { break; };
-                let result = (|| -> Result<u64> {
-                    let db = Database::open(&path)?;
-                    matching::count_matches(&db.conn, left, right)
-                })();
-                if tx.send((left, right, result)).is_err() { break; }
+            scope.spawn(move || {
+                let db = Database::open(&path);
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&(left, right)) = pairs.get(index) else { break; };
+                    let result = match &db {
+                        Ok(db) => matching::count_matches(&db.conn, left, right),
+                        Err(error) => Err(anyhow::anyhow!(error.to_string())),
+                    };
+                    if tx.send((left, right, result)).is_err() { break; }
+                }
             });
         }
     });
