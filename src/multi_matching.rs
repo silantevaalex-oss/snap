@@ -250,3 +250,24 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod all_pairs_tests {
+    use super::*;
+    use crate::database::Database;
+
+    #[test]
+    fn all_pairs_returns_each_unordered_pair_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("all-pairs.sqlite")).unwrap();
+        let a = db.create_source("a", "a").unwrap();
+        let b = db.create_source("b", "b").unwrap();
+        let c = db.create_source("c", "c").unwrap();
+        let x = "0000000000000000000000000000000000000001";
+        let y = "0000000000000000000000000000000000000002";
+        db.insert_batch(a, &[(x.into(), x.into(), 1, "hex".into())]).unwrap();
+        db.insert_batch(b, &[(x.into(), x.into(), 1, "hex".into())]).unwrap();
+        db.insert_batch(c, &[(y.into(), y.into(), 1, "hex".into())]).unwrap();
+        let results = count_all_pairs_parallel(&dir.path().join("all-pairs.sqlite"), &[c, b, a, a], 2).unwrap();
+        assert_eq!(results, vec![(a, b, 1), (a, c, 0), (b, c, 0)]);
+    }
+}
