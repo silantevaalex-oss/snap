@@ -93,6 +93,15 @@ pub fn import_file_with_progress(
     } else {
         return Err(anyhow!("unsupported file extension; expected CSV, TSV, JSONL, TXT, HEX, or BIN (optionally GZIP)"));
     };
+    // A pre-requested cancellation must not leave an empty source in the catalog.
+    if cancel.load(Ordering::Relaxed) {
+        return Err(anyhow!("import cancelled by user"));
+    }
+    // Reject metadata-only CSV/TSV before registering a source. The validation
+    // reader is reopened independently so the actual parser still starts at byte zero.
+    if let Format::Delimited(delimiter) = format {
+        validate_delimited_header(path, delimiter)?;
+    }
     let source_id = db.create_source_fingerprinted(source_name, &path_text, Some(&fingerprint))?;
     db.set_source_status(source_id, "running")?;
     let mut stats = ImportStats { source_id, bytes_total, message: "Import running".into(), ..Default::default() };
@@ -175,6 +184,29 @@ pub fn import_file_with_progress(
     };
     publish_progress(&stats, &progress, &byte_counter);
     Ok(stats)
+}
+
+fn validate_delimited_header(path: &Path, delimiter: u8) -> Result<()> {
+    let file = File::open(path).with_context(|| format!("open {} for CSV header validation", path.display()))?;
+    let mut probe = BufReader::new(file);
+    let is_gzip = probe.fill_buf()?.starts_with(&[0x1f, 0x8b]);
+    let reader: Box<dyn Read> = if is_gzip {
+        Box::new(MultiGzDecoder::new(probe))
+    } else {
+        Box::new(probe)
+    };
+    let bounded = CsvRecordLimitReader::new(reader, delimiter, MAX_DELIMITED_RECORD_BYTES);
+    let mut csv = csv::ReaderBuilder::new().delimiter(delimiter).from_reader(bounded);
+    let headers = csv.headers()?.clone();
+    let has_address_field = headers.iter().any(|header| {
+        ADDRESS_FIELDS.contains(
+            &header.trim_start_matches('\\u{feff}').trim().to_ascii_lowercase().as_str()
+        )
+    });
+    if !has_address_field {
+        anyhow::bail!("no searchable address columns found; expected address/legacy/legacy_uncompressed/nested_segwit/native_segwit");
+    }
+    Ok(())
 }
 
 fn fingerprint_file(path: &Path) -> Result<String> {
