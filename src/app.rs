@@ -742,6 +742,9 @@ impl eframe::App for SnapshotApp{
                                     if ui.checkbox(&mut selected, format!("{} · {} записей · #{}",source.name,source.record_count,source.id)).changed() {
                                         if selected && self.multi_selected.len() < 200 { self.multi_selected.push(source.id); }
                                         if !selected { self.multi_selected.retain(|id| *id != source.id); }
+                                        self.multi_count=None;
+                                        self.multi_preview.clear();
+                                        self.all_pairs_result=None;
                                     }
                                 }
                             });
