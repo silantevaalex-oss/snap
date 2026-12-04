@@ -86,22 +86,58 @@ pub fn page_multi_matches(
 }
 
 
-/// Read a bounded number of indexed values to warm SQLite and the OS file cache.
-pub fn warm_source_indexes(conn: &Connection, source_ids: &[i64], max_rows_per_source: usize) -> Result<u64> {
+/// Read indexed values with bounded memory, progress reporting and cooperative cancellation.
+pub fn warm_source_indexes_controlled(
+    conn: &Connection,
+    source_ids: &[i64],
+    max_rows_per_source: usize,
+    cancel: &std::sync::atomic::AtomicBool,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<u64> {
+    use std::sync::atomic::Ordering;
     let mut ids = source_ids.to_vec();
     ids.sort_unstable();
     ids.dedup();
     if ids.len() < 2 { bail!("для прогрева выберите минимум два источника"); }
+    let limit = max_rows_per_source.min(5_000_000) as i64;
     let mut total = 0u64;
+    for id in &ids {
+        let count: i64 = conn.query_row(
+            "SELECT MIN(COUNT(*), ?2) FROM records WHERE source_id=?1",
+            rusqlite::params![id, limit],
+            |row| row.get(0),
+        )?;
+        total = total.saturating_add(count.max(0) as u64);
+    }
+    let mut completed = 0u64;
+    progress(completed, total);
     for id in ids {
+        if cancel.load(Ordering::Relaxed) { bail!("warmup cancelled by user"); }
         let mut stmt = conn.prepare(
             "SELECT value FROM records INDEXED BY uq_records_source_value
              WHERE source_id=?1 ORDER BY value LIMIT ?2"
         )?;
-        let rows = stmt.query_map(rusqlite::params![id, max_rows_per_source.min(5_000_000) as i64], |r| r.get::<_, String>(0))?;
-        for row in rows { let _ = row?; total += 1; }
+        let rows = stmt.query_map(rusqlite::params![id, limit], |r| r.get::<_, String>(0))?;
+        for row in rows {
+            let _ = row?;
+            completed += 1;
+            if completed.is_multiple_of(1024) || completed == total {
+                progress(completed, total);
+            }
+            if completed.is_multiple_of(4096) && cancel.load(Ordering::Relaxed) {
+                bail!("warmup cancelled by user");
+            }
+        }
+        progress(completed, total);
     }
-    Ok(total)
+    if cancel.load(Ordering::Relaxed) { bail!("warmup cancelled by user"); }
+    Ok(completed)
+}
+
+/// Backward-compatible non-cancellable warmup helper.
+pub fn warm_source_indexes(conn: &Connection, source_ids: &[i64], max_rows_per_source: usize) -> Result<u64> {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    warm_source_indexes_controlled(conn, source_ids, max_rows_per_source, &cancel, |_, _| {})
 }
 
 /// Run independent anchor-vs-source counts with a bounded number of SQLite readers.
