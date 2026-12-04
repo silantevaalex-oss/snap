@@ -42,7 +42,7 @@ This file is the single current status record. A GitHub commit or static source 
 - RAM control is a target estimate used to cap batch rows, not a hard OS process memory limit. CPU throttle is cooperative and approximate; there is no adaptive controller or OS CPU quota.
 
 ### Results and operations
-- Result filters cover address substring and imported address field; local_id is not retained as a separate indexed metadata column.\n- Multi-source comparison, pagination/filtering/sorting and all-pairs count table are available in the UI. The all-pairs result table currently renders the complete pair set in a scroll area; it still needs pagination for large selections (up to 19,900 pairs).
+- Result filters cover address substring and imported address field; local_id is not retained as a separate indexed metadata column.\n- Multi-source comparison, pagination/filtering/sorting and all-pairs count table are available in the UI. The all-pairs result table is paginated at 100 rows per page (up to 19,900 pairs).
 - Exports always include the full exact-match set for the selected pair, not only the currently filtered page/search view.
 - Match and export work in background threads, but there is no cancellation/progress channel for those operations.
 - Operation lifecycle journal (started/running/cancelled/failed/completed) is incomplete; the journal currently exposes import errors.
