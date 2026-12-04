@@ -130,14 +130,17 @@ mod tests {
 
 /// Read a bounded number of indexed values to warm SQLite and the OS file cache.
 pub fn warm_source_indexes(conn: &Connection, source_ids: &[i64], max_rows_per_source: usize) -> Result<u64> {
-    let ids = selected_values(source_ids)?;
+    let mut ids = source_ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.len() < 2 { bail!("для прогрева выберите минимум два источника"); }
     let mut total = 0u64;
     for id in ids {
         let mut stmt = conn.prepare(
             "SELECT value FROM records INDEXED BY uq_records_source_value
              WHERE source_id=?1 ORDER BY value LIMIT ?2"
         )?;
-        let rows = stmt.query_map(rusqlite::params![id.as_integer().unwrap_or_default(), max_rows_per_source.min(5_000_000) as i64], |r| r.get::<_, String>(0))?;
+        let rows = stmt.query_map(rusqlite::params![id, max_rows_per_source.min(5_000_000) as i64], |r| r.get::<_, String>(0))?;
         for row in rows { let _ = row?; total += 1; }
     }
     Ok(total)
