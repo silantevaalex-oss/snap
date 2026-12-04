@@ -58,6 +58,16 @@ checks formatting, runs release tests, builds the executable, and stages release
 The executable is `dist\\snapshot.exe` after a successful build. No Windows build or
 test result is claimed until the script has actually completed on Windows.
 
+## Terminal matching self-test
+
+After building, run the deterministic matching test without opening the desktop window:
+
+```powershell
+.\\dist\\snapshot.exe --test-matching
+```
+
+Or run `TEST_MATCHING.bat` from the project folder. The test creates a temporary SQLite database, checks pairwise exact matches, multi-source matches, source provenance and source-order invariance, then prints `MATCHING SELF-TEST: PASS` or `FAIL`. Exit code is 0 on success and 1 on failure. It does not read or modify the user's production database.
+
 ## First launch
 
 Choose a data folder on D: (recommended: `D:\\SnapshotData`). Choose an input file, run the asynchronous format inspection, review its report, and explicitly confirm the import. For comparisons, import each dataset as a separate source, then use
