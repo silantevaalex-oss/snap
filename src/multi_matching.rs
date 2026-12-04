@@ -355,3 +355,40 @@ mod all_pairs_tests {
         assert_eq!(results, vec![(a, b, 1), (a, c, 0), (b, c, 0)]);
     }
 }
+
+
+#[cfg(test)]
+mod warmup_tests {
+    use super::*;
+    use crate::database::Database;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn warmup_reports_progress_and_reads_bounded_indexed_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("warmup.sqlite")).unwrap();
+        let a = db.create_source("warm-a", "warm-a").unwrap();
+        let b = db.create_source("warm-b", "warm-b").unwrap();
+        let rows = (0..5).map(|n| (format!("value-{n}"), format!("raw-{n}"), n, "hex".to_string())).collect::<Vec<_>>();
+        db.insert_batch(a, &rows).unwrap();
+        db.insert_batch(b, &rows).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut last = (0, 0);
+        let warmed = warm_source_indexes_controlled(&db.conn, &[a, b], 3, &cancel, |done, total| {
+            last = (done, total);
+        }).unwrap();
+        assert_eq!(warmed, 6);
+        assert_eq!(last, (6, 6));
+    }
+
+    #[test]
+    fn warmup_honors_cancellation_before_scanning() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("warmup-cancel.sqlite")).unwrap();
+        let a = db.create_source("cancel-a", "cancel-a").unwrap();
+        let b = db.create_source("cancel-b", "cancel-b").unwrap();
+        let cancel = AtomicBool::new(true);
+        let result = warm_source_indexes_controlled(&db.conn, &[a, b], 100, &cancel, |_, _| {});
+        assert!(result.unwrap_err().to_string().contains("warmup cancelled by user"));
+    }
+}
