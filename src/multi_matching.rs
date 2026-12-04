@@ -273,12 +273,23 @@ pub fn export_multi_matches_controlled(
                            GROUP BY value HAVING COUNT(DISTINCT source_id)>=2)
          ORDER BY r.value,s.name,r.record_no"
     );
-    let mut args=ids.clone(); args.extend(ids.iter().cloned());
-    let total_sql = format!(
-        "SELECT COUNT(*) FROM (SELECT value FROM records WHERE source_id IN ({marks})
-         GROUP BY value HAVING COUNT(DISTINCT source_id)>=2)",
-        marks = placeholders(1, ids.len())
-    );
+    // The SQL reuses the same numbered placeholders in both IN clauses.
+    let args = ids.clone();
+    // CSV emits one row per source hit; JSONL/TXT emit one row per unique value.
+    let total_sql = if format == "csv" {
+        format!(
+            "SELECT COUNT(*) FROM records WHERE source_id IN ({marks})
+             AND value IN (SELECT value FROM records WHERE source_id IN ({marks})
+                           GROUP BY value HAVING COUNT(DISTINCT source_id)>=2)",
+            marks = placeholders(1, ids.len())
+        )
+    } else {
+        format!(
+            "SELECT COUNT(*) FROM (SELECT value FROM records WHERE source_id IN ({marks})
+             GROUP BY value HAVING COUNT(DISTINCT source_id)>=2)",
+            marks = placeholders(1, ids.len())
+        )
+    };
     let total: i64 = conn.query_row(&total_sql, params_from_iter(ids.clone()), |row| row.get(0))?;
     let total = total.max(0) as u64;
     let mut statement=conn.prepare(&sql)?;
