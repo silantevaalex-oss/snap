@@ -33,7 +33,7 @@ pub fn page_multi_matches(
     descending: bool, limit: usize, offset: usize,
 ) -> Result<(u64, Vec<MultiMatchRow>)> {
     let ids = selected_values(source_ids)?;
-    let marks = placeholders(ids.len());
+    let marks = placeholders(1, ids.len());
     let filter = query.trim();
     let count_sql = format!(
         "SELECT COUNT(*) FROM (
