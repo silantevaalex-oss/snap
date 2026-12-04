@@ -27,7 +27,7 @@ pub fn set_resource_limits(batch_rows: usize, queue_batches: usize, memory_limit
 fn batch_size() -> usize { BATCH_SIZE.load(Ordering::Relaxed) }
 fn throttle_parser(record_no: u64) {
     let percent = CPU_LIMIT_PERCENT.load(Ordering::Relaxed);
-    if percent < 100 && record_no % 1000 == 0 {
+    if percent < 100 && record_no.is_multiple_of(1000) {
         let pause_ms = (100 - percent) * 20 / percent.max(1);
         thread::sleep(Duration::from_millis(pause_ms as u64));
     }
@@ -283,7 +283,7 @@ fn import_lines<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,fmt:Forma
         if cancel.load(Ordering::Relaxed) { return Err(anyhow!("import cancelled by user")); }
         let Some(valid_line)=read_bounded_line(&mut reader,&mut line)? else {break};
         no+=1;
-        if no % 4096 == 0 { publish_progress(stats,progress,bytes); }
+        if no.is_multiple_of(4096) { publish_progress(stats,progress,bytes); }
         throttle_parser(no);
         if !valid_line {
             stats.records_read += 1;
@@ -427,6 +427,7 @@ impl<R: Read> Read for CsvRecordLimitReader<R> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn import_delimited<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,delimiter:u8,stats:&mut ImportStats,progress:&Arc<Mutex<ImportStats>>,bytes:&Arc<AtomicU64>,cancel:&Arc<AtomicBool>)->Result<()> {
     let bounded_reader = CsvRecordLimitReader::new(reader, delimiter, MAX_DELIMITED_RECORD_BYTES);
     let mut rdr = csv::ReaderBuilder::new().delimiter(delimiter).from_reader(bounded_reader);
