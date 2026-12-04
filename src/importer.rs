@@ -200,7 +200,7 @@ fn validate_delimited_header(path: &Path, delimiter: u8) -> Result<()> {
     let headers = csv.headers()?.clone();
     let has_address_field = headers.iter().any(|header| {
         ADDRESS_FIELDS.contains(
-            &header.trim_start_matches('\\u{feff}').trim().to_ascii_lowercase().as_str()
+            &header.trim_start_matches('\u{feff}').trim().to_ascii_lowercase().as_str()
         )
     });
     if !has_address_field {
