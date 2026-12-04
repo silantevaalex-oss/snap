@@ -56,6 +56,9 @@ pub fn import_file_with_progress(
     progress: Arc<Mutex<ImportStats>>,
     cancel: Arc<AtomicBool>,
 ) -> Result<ImportStats> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(anyhow!("import cancelled by user"));
+    }
     let path_text = path.to_string_lossy().to_string();
     let bytes_total = std::fs::metadata(path).map(|m|m.len()).unwrap_or(0);
     // Hash in bounded memory before creating the source. This also detects
@@ -93,10 +96,6 @@ pub fn import_file_with_progress(
     } else {
         return Err(anyhow!("unsupported file extension; expected CSV, TSV, JSONL, TXT, HEX, or BIN (optionally GZIP)"));
     };
-    // A pre-requested cancellation must not leave an empty source in the catalog.
-    if cancel.load(Ordering::Relaxed) {
-        return Err(anyhow!("import cancelled by user"));
-    }
     // Reject metadata-only CSV/TSV before registering a source. The validation
     // reader is reopened independently so the actual parser still starts at byte zero.
     if let Format::Delimited(delimiter) = format {
