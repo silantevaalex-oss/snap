@@ -20,6 +20,7 @@ type DiagnosticResult = Result<(String, bool, String), String>;
 type MatchPageResult = Result<(u64, Vec<MatchRow>), String>;
 type MultiPageResult = Result<(u64, Vec<MultiMatchRow>), String>;
 type AllPairsResult = Result<Vec<(i64, i64, u64)>, String>;
+type WarmResult = Result<u64, String>;
 type TextResult = Result<String, String>;
 
 pub struct SnapshotApp{
@@ -42,6 +43,9 @@ pub struct SnapshotApp{
     multi_rx:Option<Receiver<MultiPageResult>>,
     all_pairs_rx:Option<Receiver<AllPairsResult>>,
     all_pairs_result:Option<Vec<(i64,i64,u64)>>,
+    warm_rx:Option<Receiver<WarmResult>>,
+    warm_cancel:Arc<AtomicBool>,
+    warm_progress:Arc<Mutex<(u64,u64)>>,
     all_pairs_page:usize,
     multi_selected:Vec<i64>,
     multi_count:Option<u64>,
@@ -86,7 +90,7 @@ impl SnapshotApp{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
             db:None,sources:vec![],discovered_files:vec![],startup_rx:Some(startup_rx),
             left_id:String::new(),right_id:String::new(),match_count:None,
-            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,all_pairs_rx:None,all_pairs_result:None,all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,
+            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,all_pairs_rx:None,all_pairs_result:None,warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
             diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_entries:vec![],
@@ -110,7 +114,7 @@ impl SnapshotApp{
         }
     }
     fn change_data_dir(&mut self, path: PathBuf) {
-        if self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() { self.status="Нельзя менять каталог во время активной операции".into(); return; }
+        if self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() { self.status="Нельзя менять каталог во время активной операции".into(); return; }
         if let Err(e)=std::fs::create_dir_all(&path) { self.status=format!("Не удалось создать каталог: {e}"); return; }
         match Database::open(&path.join("snapshot.sqlite")) {
             Ok(db) => {
@@ -453,6 +457,14 @@ impl eframe::App for SnapshotApp{
             Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             None=>{}
         }
+        let warm_poll = self.warm_rx.as_ref().map(|rx| rx.try_recv());
+        match warm_poll {
+            Some(Ok(Ok(rows))) => { self.warm_rx = None; self.status = format!("Прогрев индексов завершён · прочитано {rows} значений"); }
+            Some(Ok(Err(error))) => { self.warm_rx = None; self.status = if error.contains("warmup cancelled by user") { "Прогрев индексов отменён".into() } else { format!("Ошибка прогрева индексов: {error}") }; }
+            Some(Err(TryRecvError::Disconnected)) => { self.warm_rx = None; self.status = "Поток прогрева индексов завершился аварийно".into(); }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
+            None => {}
+        }
         let all_pairs_poll = self.all_pairs_rx.as_ref().map(|rx| rx.try_recv());
         match all_pairs_poll {
             Some(Ok(Ok(results))) => {
@@ -544,7 +556,7 @@ impl eframe::App for SnapshotApp{
             }
             None => {}
         }
-        let busy = self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some();
+        let busy = self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some();
         let records: i64 = self.sources.iter().map(|s| s.record_count).sum();
         let ready = self.db.is_some();
         egui::Panel::top("top").show(ui, |ui| {
@@ -770,6 +782,33 @@ impl eframe::App for SnapshotApp{
                                 self.multi_page=0;
                                 self.multi_descending=false;
                                 self.request_multi_page();
+                            }
+                            if ui.add_enabled(self.multi_selected.len()>=2 && !busy,egui::Button::new("Прогреть индексы выбранных источников")).clicked() {
+                                let ids = self.multi_selected.clone();
+                                let path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+                                let cancel = Arc::clone(&self.warm_cancel);
+                                cancel.store(false, Ordering::Relaxed);
+                                let progress = Arc::clone(&self.warm_progress);
+                                if let Ok(mut state) = progress.lock() { *state = (0,0); }
+                                let (tx,rx) = bounded(1);
+                                self.warm_rx = Some(rx);
+                                self.status = "Прогрев индексов выполняется в фоне…".into();
+                                thread::spawn(move || {
+                                    let result = (|| -> anyhow::Result<u64> {
+                                        let db = Database::open(&path)?;
+                                        for id in &ids { if !db.source_exists(*id)? { anyhow::bail!("источник #{id} не существует"); } }
+                                        crate::multi_matching::warm_source_indexes_controlled(&db.conn, &ids, 5_000_000, &cancel, |done,total| {
+                                            if let Ok(mut state) = progress.lock() { *state = (done,total); }
+                                        })
+                                    })().map_err(|error| error.to_string());
+                                    let _ = tx.send(result);
+                                });
+                            }
+                            if self.warm_rx.is_some() {
+                                let (done,total) = self.warm_progress.lock().map(|state| *state).unwrap_or((0,0));
+                                let fraction = if total > 0 { done as f32 / total as f32 } else { 0.0 };
+                                ui.add(egui::ProgressBar::new(fraction.clamp(0.0,1.0)).show_percentage().text(format!("Прогрев: {done} / {total}")));
+                                if ui.button("Отменить прогрев").clicked() { self.warm_cancel.store(true, Ordering::Relaxed); }
                             }
                             if ui.add_enabled(self.multi_selected.len()>=2 && !busy,egui::Button::new("Сравнить все пары выбранных источников")).clicked() {
                                 let ids=self.multi_selected.clone();
