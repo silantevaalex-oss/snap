@@ -42,6 +42,7 @@ pub struct SnapshotApp{
     multi_rx:Option<Receiver<MultiPageResult>>,
     all_pairs_rx:Option<Receiver<AllPairsResult>>,
     all_pairs_result:Option<Vec<(i64,i64,u64)>>,
+    all_pairs_page:usize,
     multi_selected:Vec<i64>,
     multi_count:Option<u64>,
     multi_preview:Vec<MultiMatchRow>,
@@ -85,7 +86,7 @@ impl SnapshotApp{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
             db:None,sources:vec![],discovered_files:vec![],startup_rx:Some(startup_rx),
             left_id:String::new(),right_id:String::new(),match_count:None,
-            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,all_pairs_rx:None,all_pairs_result:None,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,
+            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,all_pairs_rx:None,all_pairs_result:None,all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
             diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_entries:vec![],
@@ -457,6 +458,7 @@ impl eframe::App for SnapshotApp{
             Some(Ok(Ok(results))) => {
                 let total = results.len();
                 self.all_pairs_result = Some(results);
+                self.all_pairs_page = 0;
                 self.all_pairs_rx = None;
                 self.status = format!("Сравнение всех пар завершено · {total} пар");
             }
@@ -762,6 +764,7 @@ impl eframe::App for SnapshotApp{
                                 let (tx,rx)=bounded(1);
                                 self.all_pairs_rx=Some(rx);
                                 self.all_pairs_result=None;
+                                self.all_pairs_page=0;
                                 self.status="Выполняется сравнение всех уникальных пар…".into();
                                 thread::spawn(move||{
                                     let result=(||->anyhow::Result<Vec<(i64,i64,u64)>>{
@@ -804,11 +807,17 @@ impl eframe::App for SnapshotApp{
                             }
                             if let Some(results)=&self.all_pairs_result {
                                 ui.add_space(8.0);
+                                let pages=results.len().div_ceil(100).max(1);
                                 ui.strong(format!("Все пары · {} сравнений",results.len()));
+                                ui.horizontal(|ui|{
+                                    if ui.add_enabled(self.all_pairs_page>0,egui::Button::new("← Назад")).clicked(){self.all_pairs_page-=1;}
+                                    ui.label(format!("Страница {} из {}",self.all_pairs_page+1,pages));
+                                    if ui.add_enabled(self.all_pairs_page+1<pages,egui::Button::new("Далее →")).clicked(){self.all_pairs_page+=1;}
+                                });
                                 egui::ScrollArea::vertical().max_height(220.0).show(ui,|ui|{
                                     egui::Grid::new("all_pairs_results").striped(true).show(ui,|ui|{
                                         ui.strong("Источник A"); ui.strong("Источник B"); ui.strong("Совпадений"); ui.end_row();
-                                        for (left,right,count) in results {
+                                        for (left,right,count) in results.iter().skip(self.all_pairs_page*100).take(100) {
                                             ui.label(source_label(&left.to_string()));
                                             ui.label(source_label(&right.to_string()));
                                             ui.monospace(count.to_string());
