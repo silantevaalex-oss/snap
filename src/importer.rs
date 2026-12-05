@@ -268,8 +268,6 @@ fn add_values(sender:&Sender<DbMessage>, batch:&mut Vec<ImportRow>, stats:&mut I
               raw:&str, no:u64, field:&str)->Result<()> {
     let normalized = if field.starts_with("opaque20_") {
         normalize_opaque20_hex(raw)
-    } else if field == "text" {
-        normalize_address(raw)
     } else {
         normalize_address(raw)
     };
