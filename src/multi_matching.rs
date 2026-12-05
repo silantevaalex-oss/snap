@@ -422,6 +422,41 @@ mod tests {
     }
 
     #[test]
+    fn multi_page_batches_provenance_and_handles_empty_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("multi-page.sqlite")).unwrap();
+        let a = db.create_source("alpha.csv", "alpha.csv").unwrap();
+        let b = db.create_source("beta.csv", "beta.csv").unwrap();
+        let c = db.create_source("gamma.csv", "gamma.csv").unwrap();
+        let first = "0000000000000000000000000000000000000001";
+        let second = "0000000000000000000000000000000000000002";
+        db.insert_batch(a, &[(first.into(), "first-a".into(), 1, "legacy".into())]).unwrap();
+        db.insert_batch(b, &[
+            (first.into(), "first-b".into(), 2, "address".into()),
+            (second.into(), "second-b".into(), 3, "native_segwit".into()),
+        ]).unwrap();
+        db.insert_batch(c, &[(second.into(), "second-c".into(), 4, "legacy".into())]).unwrap();
+
+        let (total, page_one) = page_multi_matches(&db.conn, &[a, b, c], "", false, 1, 0).unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(page_one.len(), 1);
+        assert_eq!(page_one[0].value, first);
+        assert_eq!(page_one[0].sources.len(), 2);
+        assert!(page_one[0].sources.iter().any(|hit| hit.source_name == "alpha.csv"));
+        assert!(page_one[0].sources.iter().any(|hit| hit.source_name == "beta.csv"));
+
+        let (_, page_two) = page_multi_matches(&db.conn, &[a, b, c], "", false, 1, 1).unwrap();
+        assert_eq!(page_two.len(), 1);
+        assert_eq!(page_two[0].value, second);
+        assert_eq!(page_two[0].sources.len(), 2);
+        assert!(page_two[0].sources.iter().any(|hit| hit.source_name == "gamma.csv"));
+
+        let (empty_total, empty_page) = page_multi_matches(&db.conn, &[a, b, c], "not-present", false, 100, 0).unwrap();
+        assert_eq!(empty_total, 0);
+        assert!(empty_page.is_empty());
+    }
+
+    #[test]
     fn multi_source_requires_two_distinct_sources_and_filters_values() {
         let dir = tempfile::tempdir().unwrap();
         let mut db = Database::open(&dir.path().join("multi-filter.sqlite")).unwrap();

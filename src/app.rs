@@ -914,12 +914,14 @@ impl eframe::App for SnapshotApp{
                         let importing_sources = self.sources.iter().filter(|source| source.status == "running").count();
                         let paused_sources = self.sources.iter().filter(|source| source.status == "paused").count();
                         let failed_sources = self.sources.iter().filter(|source| source.status == "failed").count();
+                        let pending_sources = self.sources.iter().filter(|source| source.status == "pending").count();
                         ui.label(egui::RichText::new("СОСТОЯНИЕ ИСТОЧНИКОВ").small().strong().color(egui::Color32::from_rgb(139, 160, 184)));
                         ui.horizontal_wrapped(|ui| {
                             for (label, count, color) in [
                                 ("Готовы", ready_sources, egui::Color32::from_rgb(104, 198, 146)),
                                 ("Импортируются", importing_sources, egui::Color32::from_rgb(112, 174, 231)),
                                 ("Приостановлены", paused_sources, egui::Color32::from_rgb(235, 181, 91)),
+                                ("Ожидают", pending_sources, egui::Color32::from_gray(155)),
                                 ("С ошибкой", failed_sources, egui::Color32::from_rgb(225, 119, 119)),
                             ] {
                                 egui::Frame::new()
@@ -955,9 +957,13 @@ impl eframe::App for SnapshotApp{
                             } else {
                                 let sources = self.sources.clone();
                                 egui::Grid::new("sources_overview").striped(true).show(ui, |ui| {
-                                    ui.strong("Источник"); ui.strong("Записей"); ui.strong("Статус"); ui.strong("ID"); ui.strong(""); ui.end_row();
+                                    ui.strong("Источник / файл"); ui.strong("Записей"); ui.strong("Статус"); ui.strong("ID"); ui.strong(""); ui.end_row();
                                     for source in &sources {
-                                        ui.label(&source.name); ui.label(source.record_count.to_string());
+                                        ui.vertical(|ui| {
+                                            ui.label(egui::RichText::new(&source.name).strong());
+                                            ui.add(egui::Label::new(egui::RichText::new(&source.path).small().color(egui::Color32::from_gray(135))).wrap());
+                                        });
+                                        ui.label(egui::RichText::new(source.record_count.to_string()).monospace().strong());
                                         ui.label(egui::RichText::new(source_status_label(&source.status)).small().strong().color(source_status_color(&source.status)));
                                         ui.monospace(format!("#{}", source.id));
                                         if ui.small_button(if self.selected_source_id == Some(source.id) { "Выбрано" } else { "Подробнее" }).clicked() {
