@@ -80,3 +80,11 @@ Do not label this build production-ready until all incomplete blocking requireme
 9. Portable/source archive contents and SHA256 verification
 
 **Current decision: development build only.**
+
+## Matching workspace UX and cancellation patch (2026-12-05)
+- Added an in-app matching self-test button. It runs the deterministic SQLite engine checks in an isolated temporary database and reports PASS/FAIL without modifying the user's data directory.
+- Added a selected-source summary with source count, total indexed records, and number of unique pairs.
+- Added explicit busy-state messaging for multi-source matching and all-pairs comparison.
+- Added immediate SQLite query interruption for the multi-source page/count operation using rusqlite InterruptHandle; cancellation is surfaced as a stopped operation rather than a generic SQL error.
+- Added visible progress denominator for all-pairs comparison before workers begin.
+- Verification for commit 1774958466b4ec6c3716b64f95599fdc96758732 is pending Windows CI. Do not treat this patch as a verified release until formatting, tests, Clippy, release build, and the executable self-test all pass.
