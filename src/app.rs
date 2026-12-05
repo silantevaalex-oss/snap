@@ -787,6 +787,45 @@ impl eframe::App for SnapshotApp{
                                         self.diagnostic_passed = false;
                                     }
                             });
+                            let selected_path = PathBuf::from(self.file_path.trim());
+                            if !self.file_path.trim().is_empty() {
+                                ui.add_space(6.0);
+                                egui::Frame::new()
+                                    .fill(egui::Color32::from_rgb(24, 35, 49))
+                                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(55, 75, 99)))
+                                    .corner_radius(egui::CornerRadius::same(7))
+                                    .inner_margin(egui::Margin::symmetric(10, 8))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(egui::RichText::new("ВЫБРАННЫЙ ФАЙЛ").small().strong().color(egui::Color32::from_rgb(143, 190, 235)));
+                                            if self.diagnostic_passed {
+                                                ui.label(egui::RichText::new("ФОРМАТ ПРОВЕРЕН").small().strong().color(egui::Color32::from_rgb(105, 204, 151)));
+                                            } else {
+                                                ui.label(egui::RichText::new("ОЖИДАЕТ ПРОВЕРКИ").small().color(egui::Color32::from_rgb(224, 184, 104)));
+                                            }
+                                        });
+                                        match std::fs::metadata(&selected_path) {
+                                            Ok(metadata) if metadata.is_file() => {
+                                                let file_name = selected_path.file_name().and_then(|v| v.to_str()).unwrap_or("Файл");
+                                                let size = metadata.len();
+                                                let size_label = if size >= 1024 * 1024 * 1024 {
+                                                    format!("{:.2} ГБ", size as f64 / (1024.0 * 1024.0 * 1024.0))
+                                                } else if size >= 1024 * 1024 {
+                                                    format!("{:.1} МБ", size as f64 / (1024.0 * 1024.0))
+                                                } else if size >= 1024 {
+                                                    format!("{:.1} КБ", size as f64 / 1024.0)
+                                                } else {
+                                                    format!("{size} байт")
+                                                };
+                                                ui.label(egui::RichText::new(file_name).strong().color(egui::Color32::from_rgb(230, 238, 248)));
+                                                ui.label(egui::RichText::new(format!("Размер: {size_label} · Полный путь: {}", selected_path.display())).small().color(egui::Color32::from_gray(155)));
+                                            }
+                                            _ => {
+                                                ui.label(egui::RichText::new("Файл по этому пути не найден. Проверьте путь или выберите файл через «Обзор…».").color(egui::Color32::from_rgb(225, 153, 135)));
+                                            }
+                                        }
+                                    });
+                            }
                             ui.horizontal(|ui| {
                                 ui.label("Имя источника");
                                 ui.add(egui::TextEdit::singleline(&mut self.source_name).hint_text("Автоматически").desired_width(250.0));
@@ -831,6 +870,7 @@ impl eframe::App for SnapshotApp{
                         ui.heading(egui::RichText::new("Сопоставление").size(27.0).strong());
                         ui.label(egui::RichText::new("Точные пересечения между локальными наборами данных").color(egui::Color32::from_rgb(145, 164, 187)));
                         ui.label(egui::RichText::new("Важно: здесь сравниваются уже добавленные источники. Чтобы загрузить свой файл адресов, откройте «Импорт», выберите файл, проверьте его и нажмите «Добавить в Snapshot».").color(egui::Color32::from_rgb(190, 204, 221)));
+                        if ui.button("＋ Открыть импорт и добавить файл").clicked() { self.page = Page::Import; }
                         if busy {
                             egui::Frame::new()
                                 .fill(egui::Color32::from_rgb(39, 48, 61))
