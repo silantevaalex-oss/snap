@@ -1410,15 +1410,37 @@ impl eframe::App for SnapshotApp{
                             }
                             if let Some(count)=self.multi_count {
                                 ui.strong(format!("Найдено уникальных пересечений: {count}"));
-                                egui::ScrollArea::vertical().max_height(280.0).show(ui,|ui|{
-                                    for row in &self.multi_preview {
-                                        ui.monospace(&row.value);
-                                        ui.label(egui::RichText::new(format!("Совпало в {} источниках",row.sources.len())).small());
-                                        for hit in &row.sources {
-                                            ui.label(egui::RichText::new(format!("{} · {} · запись {} · {}",hit.source_name,hit.field_name,hit.record_no,hit.raw_value)).small().color(egui::Color32::from_gray(145)));
-                                        }
-                                        ui.separator();
-                                    }
+                                egui::ScrollArea::both().max_height(380.0).auto_shrink([false, false]).show(ui,|ui|{
+                                    egui::Grid::new("multi_match_results_table")
+                                        .striped(true)
+                                        .num_columns(3)
+                                        .spacing(egui::vec2(14.0, 9.0))
+                                        .show(ui,|ui|{
+                                            ui.label(egui::RichText::new("СОВПАВШЕЕ ЗНАЧЕНИЕ").small().strong().color(egui::Color32::from_gray(145)));
+                                            ui.label(egui::RichText::new("ИСТОЧНИКОВ").small().strong().color(egui::Color32::from_gray(145)));
+                                            ui.label(egui::RichText::new("ГДЕ НАЙДЕНО").small().strong().color(egui::Color32::from_gray(145)));
+                                            ui.end_row();
+                                            for row in &self.multi_preview {
+                                                ui.label(egui::RichText::new(&row.value).monospace().size(14.0)
+                                                    .color(egui::Color32::from_rgb(220,232,246)));
+                                                ui.label(egui::RichText::new(row.sources.len().to_string()).strong()
+                                                    .color(egui::Color32::from_rgb(112,174,231)));
+                                                ui.vertical(|ui|{
+                                                    for hit in &row.sources {
+                                                        ui.horizontal_wrapped(|ui|{
+                                                            ui.label(egui::RichText::new(&hit.source_name).strong());
+                                                            ui.label(egui::RichText::new(format!("{} · строка {}",hit.field_name,hit.record_no))
+                                                                .small().color(egui::Color32::from_gray(150)));
+                                                        });
+                                                        if hit.raw_value != row.value {
+                                                            ui.label(egui::RichText::new(format!("Исходное: {}",hit.raw_value))
+                                                                .small().color(egui::Color32::from_gray(125)));
+                                                        }
+                                                    }
+                                                });
+                                                ui.end_row();
+                                            }
+                                        });
                                 });
                                 ui.horizontal(|ui| {
                                     for (label,format) in [("CSV","csv"),("JSONL","jsonl"),("TXT","txt")] {
