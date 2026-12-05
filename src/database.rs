@@ -248,8 +248,13 @@ impl Database {
     }
 
     pub fn sources(&self) -> Result<Vec<SourceInfo>> {
-        let mut stmt = self.conn.prepare("SELECT id,name,record_count FROM sources ORDER BY id DESC")?;
-        let rows = stmt.query_map([], |r| Ok(SourceInfo{id:r.get(0)?,name:r.get(1)?,record_count:r.get(2)?}))?;
+        let mut stmt = self.conn.prepare("SELECT id,name,record_count,status FROM sources ORDER BY id DESC")?;
+        let rows = stmt.query_map([], |r| Ok(SourceInfo {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            record_count: r.get(2)?,
+            status: r.get(3)?,
+        }))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 

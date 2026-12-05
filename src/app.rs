@@ -14,6 +14,27 @@ impl Page{
     ]}
 }
 
+fn source_status_label(status: &str) -> &'static str {
+    match status {
+        "completed" => "ГОТОВ",
+        "running" => "ИМПОРТ",
+        "paused" => "ПРИОСТАНОВЛЕН",
+        "failed" => "ОШИБКА",
+        "pending" => "ОЖИДАЕТ",
+        _ => "НЕИЗВЕСТНО",
+    }
+}
+
+fn source_status_color(status: &str) -> egui::Color32 {
+    match status {
+        "completed" => egui::Color32::from_rgb(104, 198, 146),
+        "running" => egui::Color32::from_rgb(112, 174, 231),
+        "paused" => egui::Color32::from_rgb(235, 181, 91),
+        "failed" => egui::Color32::from_rgb(225, 119, 119),
+        _ => egui::Color32::from_gray(155),
+    }
+}
+
 type StartupResult = Result<(Database, Vec<DiscoveredFile>), String>;
 type ImportResult = Result<(Result<(ImportStats, String), String>, Database), String>;
 type DiagnosticResult = Result<(String, bool, String), String>;
@@ -696,7 +717,7 @@ impl eframe::App for SnapshotApp{
                 let source_list_for_labels = self.sources.clone();
                 let source_label = |id: &str| id.parse::<i64>().ok()
                     .and_then(|n| source_list_for_labels.iter().find(|source| source.id == n))
-                    .map(|source| format!("{} · {} записей", source.name, source.record_count))
+                    .map(|source| format!("{} · {} записей · {}", source.name, source.record_count, source_status_label(&source.status)))
                     .unwrap_or_else(|| "Источник не выбран".into());
                 match self.page {
                     Page::Overview => {
@@ -741,9 +762,10 @@ impl eframe::App for SnapshotApp{
                                 });
                             } else {
                                 egui::Grid::new("sources_overview").striped(true).show(ui, |ui| {
-                                    ui.strong("Источник"); ui.strong("Записей"); ui.strong("ID"); ui.end_row();
+                                    ui.strong("Источник"); ui.strong("Записей"); ui.strong("Статус"); ui.strong("ID"); ui.end_row();
                                     for source in &self.sources {
                                         ui.label(&source.name); ui.label(source.record_count.to_string());
+                                        ui.label(egui::RichText::new(source_status_label(&source.status)).small().strong().color(source_status_color(&source.status)));
                                         ui.monospace(format!("#{}", source.id)); ui.end_row();
                                     }
                                 });
@@ -1004,7 +1026,7 @@ impl eframe::App for SnapshotApp{
                                 egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
                                     for source in &sources {
                                         let mut selected = self.multi_selected.contains(&source.id);
-                                        if ui.checkbox(&mut selected, format!("{} · {} записей · #{}",source.name,source.record_count,source.id)).changed() {
+                                        if ui.checkbox(&mut selected, format!("{} · {} записей · {} · #{}",source.name,source.record_count,source_status_label(&source.status),source.id)).changed() {
                                             if selected && self.multi_selected.len() < 200 { self.multi_selected.push(source.id); }
                                             if !selected { self.multi_selected.retain(|id| *id != source.id); }
                                             self.multi_count=None;
@@ -1206,7 +1228,7 @@ impl eframe::App for SnapshotApp{
                         });
                         ui.add_space(10.0);
                         ui.heading("Доступные наборы");
-                        for source in &sources { ui.label(format!("{}  ·  {} записей  ·  #{}", source.name, source.record_count, source.id)); }
+                        for source in &sources { ui.label(format!("{}  ·  {} записей  ·  {}  ·  #{}", source.name, source.record_count, source_status_label(&source.status), source.id)); }
                     }
                     Page::Results => {
                         ui.heading("Результаты сопоставления");

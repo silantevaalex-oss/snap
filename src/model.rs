@@ -31,6 +31,7 @@ pub struct SourceInfo {
     pub id: i64,
     pub name: String,
     pub record_count: i64,
+    pub status: String,
 }
 
 #[derive(Debug, Clone)]
