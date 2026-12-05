@@ -1408,9 +1408,20 @@ impl eframe::App for SnapshotApp{
                                     egui::Grid::new("all_pairs_results").striped(true).show(ui,|ui|{
                                         ui.strong("Источник A"); ui.strong("Источник B"); ui.strong("Совпадений"); ui.end_row();
                                         for (left,right,count) in results.iter().skip(self.all_pairs_page*100).take(100) {
-                                            ui.label(source_label(&left.to_string()));
-                                            ui.label(source_label(&right.to_string()));
-                                            ui.monospace(count.to_string());
+                                            let left_name=self.sources.iter().find(|source|source.id==*left)
+                                                .map(|source|source.name.as_str()).unwrap_or("Источник недоступен");
+                                            let right_name=self.sources.iter().find(|source|source.id==*right)
+                                                .map(|source|source.name.as_str()).unwrap_or("Источник недоступен");
+                                            ui.horizontal(|ui|{
+                                                ui.label(egui::RichText::new(left_name).strong());
+                                                ui.label(egui::RichText::new(format!("#{}",left)).small().color(egui::Color32::from_gray(145)));
+                                            });
+                                            ui.horizontal(|ui|{
+                                                ui.label(egui::RichText::new(right_name).strong());
+                                                ui.label(egui::RichText::new(format!("#{}",right)).small().color(egui::Color32::from_gray(145)));
+                                            });
+                                            ui.label(egui::RichText::new(count.to_string()).monospace().strong()
+                                                .color(if *count>0 {egui::Color32::from_rgb(112,174,231)} else {egui::Color32::from_gray(145)}));
                                             ui.end_row();
                                         }
                                     });
