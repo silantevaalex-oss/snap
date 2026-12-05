@@ -30,6 +30,8 @@ pub struct MatchRow {
 pub struct SourceInfo {
     pub id: i64,
     pub name: String,
+    pub path: String,
+    pub created_at: String,
     pub record_count: i64,
     pub status: String,
 }
