@@ -96,3 +96,12 @@ Do not label this build production-ready until all incomplete blocking requireme
 - The Journal page now displays persistent operation history and retains a separate action to view import errors.
 - Added a database unit test covering operation creation, completion, result count, and details persistence.
 - Current patch head: `7dda3b2e326fa0fad198165c64165b24e899e68e`. Windows CI is the verification gate; not a release until it passes.
+
+## Interface polish patch (2026-12-05)
+- Applied a consistent dark graphite/navy palette with restrained blue accents across the application theme.
+- Increased spacing and control padding for readability while keeping the workspace compact.
+- Reworked the left navigation into full-width active-state buttons with clearer contrast.
+- Updated the top status area to distinguish database readiness from active work.
+- Refined overview metrics into higher-contrast cards.
+- Added a visible operation-in-progress banner at the top of the matching workspace so a busy screen explains why controls are temporarily disabled.
+- This is a source change only; Windows CI and runtime visual review are still required. The exact final appearance must be checked on the target Windows laptop before release.
