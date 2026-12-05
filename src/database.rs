@@ -378,6 +378,38 @@ mod tests {
     }
 
     #[test]
+    fn source_listing_preserves_import_lifecycle_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+        let id = db.create_source("lifecycle fixture", "D:\\data\\fixture.txt").unwrap();
+
+        let initial = db.sources().unwrap();
+        assert_eq!(initial[0].status, "running");
+
+        db.set_source_status(id, "paused").unwrap();
+        let paused = db.sources().unwrap();
+        assert_eq!(paused[0].status, "paused");
+
+        db.set_source_status(id, "completed").unwrap();
+        let completed = db.sources().unwrap();
+        assert_eq!(completed[0].status, "completed");
+    }
+
+    #[test]
+    fn recent_import_errors_keep_source_and_record_provenance() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+        let id = db.create_source("error fixture", "D:\\data\\errors.txt").unwrap();
+        db.add_error(id, 17, "invalid address checksum").unwrap();
+
+        let errors = db.recent_errors(10).unwrap();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].source_name, "error fixture");
+        assert_eq!(errors[0].record_no, 17);
+        assert_eq!(errors[0].message, "invalid address checksum");
+    }
+
+    #[test]
     fn identical_content_fingerprint_is_rejected_across_paths() {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("snapshot.sqlite");
