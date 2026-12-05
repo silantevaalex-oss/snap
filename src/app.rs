@@ -1331,6 +1331,19 @@ impl eframe::App for SnapshotApp{
                             ui.heading(egui::RichText::new(self.match_count.map(|n| n.to_string()).unwrap_or_else(|| "Ожидание результата…".into())).size(30.0));
                             ui.label(format!("A: {}    B: {}", source_label(&self.left_id), source_label(&self.right_id)));
                         });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new(format!("На странице: {}", self.match_preview.len())).small().strong().color(egui::Color32::from_rgb(190, 202, 217)));
+                            ui.separator();
+                            ui.label(egui::RichText::new(if self.result_descending { "Порядок: Я → А" } else { "Порядок: А → Я" }).small().color(egui::Color32::from_gray(150)));
+                            if !self.result_query.trim().is_empty() {
+                                ui.separator();
+                                ui.label(egui::RichText::new(format!("Поиск: {}", self.result_query.trim())).small().color(egui::Color32::from_rgb(112, 174, 231)));
+                            }
+                            if !self.result_field_filter.is_empty() {
+                                ui.separator();
+                                ui.label(egui::RichText::new(format!("Тип: {}", self.result_field_filter)).small().color(egui::Color32::from_rgb(112, 174, 231)));
+                            }
+                        });
                         ui.add_space(8.0);
                         ui.label("Файл экспорта");
                         ui.horizontal(|ui| {
