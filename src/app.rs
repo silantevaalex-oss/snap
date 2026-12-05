@@ -1727,17 +1727,25 @@ impl eframe::App for SnapshotApp{
                                     });
                                 });
                             } else {
-                                egui::ScrollArea::vertical().max_height(600.0).show(ui, |ui| {
-                                    for entry in &self.journal_errors {
-                                        egui::Frame::group(ui.style()).show(ui, |ui| {
-                                            ui.horizontal_wrapped(|ui| {
+                                egui::ScrollArea::both().max_height(600.0).auto_shrink([false,false]).show(ui, |ui| {
+                                    egui::Grid::new("import_error_journal_table")
+                                        .striped(true)
+                                        .num_columns(3)
+                                        .spacing(egui::vec2(14.0,8.0))
+                                        .show(ui, |ui| {
+                                            ui.label(egui::RichText::new("ИСТОЧНИК").small().strong().color(egui::Color32::from_gray(145)));
+                                            ui.label(egui::RichText::new("СТРОКА").small().strong().color(egui::Color32::from_gray(145)));
+                                            ui.label(egui::RichText::new("ПРИЧИНА").small().strong().color(egui::Color32::from_gray(145)));
+                                            ui.end_row();
+                                            for entry in &self.journal_errors {
                                                 ui.label(egui::RichText::new(&entry.source_name).strong());
-                                                ui.label(egui::RichText::new(format!("СТРОКА {}", entry.record_no)).small().color(egui::Color32::from_rgb(235, 181, 91)));
-                                            });
-                                            ui.label(egui::RichText::new(&entry.message).color(egui::Color32::from_rgb(225, 133, 133)));
+                                                ui.label(egui::RichText::new(entry.record_no.to_string()).monospace()
+                                                    .color(egui::Color32::from_rgb(235,181,91)));
+                                                ui.label(egui::RichText::new(&entry.message)
+                                                    .color(egui::Color32::from_rgb(225,153,153)));
+                                                ui.end_row();
+                                            }
                                         });
-                                        ui.add_space(4.0);
-                                    }
                                 });
                             }
                         } else {
