@@ -159,8 +159,20 @@ impl Database {
         Ok(fs2::available_space(&self.data_dir)?)
     }
 
+    /// Delete one source and its indexed rows. Active imports are never removable.
     pub fn delete_source(&mut self, source_id: i64) -> Result<()> {
-        self.conn.execute("DELETE FROM sources WHERE id=?1", [source_id])?;
+        let status: Option<String> = self.conn.query_row(
+            "SELECT status FROM sources WHERE id=?1", [source_id], |row| row.get(0)
+        ).optional()?;
+        let Some(status) = status else {
+            anyhow::bail!("источник #{source_id} не найден");
+        };
+        if status == "running" {
+            anyhow::bail!("нельзя удалить источник во время импорта");
+        }
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("DELETE FROM sources WHERE id=?1", [source_id])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -411,6 +423,24 @@ mod tests {
         assert_eq!(status("legacy completed"), "completed");
         assert_eq!(status("legacy empty"), "pending");
         assert_eq!(status("legacy paused"), "paused");
+    }
+
+    #[test]
+    fn deleting_source_cascades_indexed_rows_and_rejects_running_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+        let source = db.create_source("deletable", "D:\\deletable.txt").unwrap();
+        db.add_one_for_test(source, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT", 1).unwrap();
+        db.set_source_status(source, "completed").unwrap();
+        db.delete_source(source).unwrap();
+        assert!(!db.source_exists(source).unwrap());
+        let remaining: i64 = db.conn.query_row("SELECT COUNT(*) FROM records WHERE source_id=?1", [source], |row| row.get(0)).unwrap();
+        assert_eq!(remaining, 0);
+
+        let running = db.create_source("active", "D:\\active.txt").unwrap();
+        let error = db.delete_source(running).unwrap_err();
+        assert!(error.to_string().contains("во время импорта"));
+        assert!(db.source_exists(running).unwrap());
     }
 
     #[test]
