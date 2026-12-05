@@ -389,7 +389,11 @@ mod tests {
         let c = db.create_source("gamma.csv", "gamma.csv").unwrap();
         let x = "0000000000000000000000000000000000000001";
         let y = "0000000000000000000000000000000000000002";
-        db.insert_batch(a, &[(x.into(), "raw-a".into(), 11, "legacy".into()), (y.into(), "raw-y".into(), 12, "hex".into())]).unwrap();
+        db.insert_batch(a, &[
+            (x.into(), "raw-a".into(), 11, "legacy".into()),
+            (x.into(), "raw-a-duplicate".into(), 13, "legacy".into()),
+            (y.into(), "raw-y".into(), 12, "hex".into()),
+        ]).unwrap();
         db.insert_batch(b, &[(x.into(), "raw-b".into(), 21, "address".into())]).unwrap();
         db.insert_batch(c, &[(x.into(), "raw-c".into(), 31, "native_segwit".into())]).unwrap();
 
