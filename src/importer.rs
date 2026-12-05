@@ -526,7 +526,7 @@ mod bounded_reader_tests {
     fn txt_import_accepts_segwit_addresses() {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("segwit.txt");
-        std::fs::write(&input, "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080\n").unwrap();
+        std::fs::write(&input, "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4\n").unwrap();
         let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
 
         let stats = import_file(&mut db, &input, "segwit fixture").unwrap();
