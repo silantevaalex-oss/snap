@@ -2,7 +2,7 @@
 
 Audit date: 2026-12-04  
 Working branch: `snapshot-2.0-hardening`  
-Release status: **DEVELOPMENT BUILD VERIFIED BY CI / NOT PRODUCTION-READY**
+Release status: **DEVELOPMENT BUILD / LATEST REVISION AWAITING CI / NOT PRODUCTION-READY**
 
 This file is the single current status record. A GitHub commit or static source review is not proof of compilation, runtime correctness, or performance.
 
@@ -27,7 +27,7 @@ This file is the single current status record. A GitHub commit or static source 
 - GZIP signature checks and multi-member GZIP decompression.
 - Address extraction is restricted to approved address fields. Metadata, private-key and WIF fields are excluded.
 - Bitcoin address validation uses the bitcoin crate. Opaque 20-byte HEX is namespaced as opaque20, not labelled HASH160.
-- TXT is restricted to valid Base58Check P2PKH values.
+- TXT accepts standard Bitcoin addresses (Legacy/Base58Check, SegWit and Taproot) only after checksum and encoding validation.
 - Unknown BIN/BLF formats are rejected rather than guessed.
 - Duplicate source imports are rejected using normalized, canonicalized paths; regression test covers equivalent path spellings.
 - Pre-import disk-space estimate, configurable data directory, import progress, counters, read speed and cancellation control.
@@ -47,7 +47,7 @@ This file is the single current status record. A GitHub commit or static source 
 - Result filters cover address substring and imported address field; local_id is not retained as a separate indexed metadata column.\n- Multi-source comparison, pagination/filtering/sorting and all-pairs count table are available in the UI. The all-pairs result table is paginated at 100 rows per page (up to 19,900 pairs).
 - Exports always include the full exact-match set for the selected pair, not only the currently filtered page/search view.
 - Match and export work in background threads, but there is no cancellation/progress channel for those operations.
-- Operation lifecycle journal (started/running/cancelled/failed/completed) is incomplete; the journal currently exposes import errors.
+- Operation lifecycle entries are persisted for matching tasks; the Journal page can show recent operations or recent import errors. Rich filtering and structured detail views remain incomplete.
 - Diagnostic confidence is sample-based, not a full-file schema certification.
 - BLF and BIN remain unsupported until their real record formats are verified. Blockchair files are not assigned balance semantics.
 
