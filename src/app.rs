@@ -800,7 +800,28 @@ impl eframe::App for SnapshotApp{
                         });
                         ui.add_space(14.0);
                         ui.heading("Сопоставление нескольких источников");
-                        ui.label("Отметьте от 2 до 200 наборов. Результат содержит уникальные значения, присутствующие минимум в двух источниках.");
+                        ui.label(egui::RichText::new("Отметьте от 2 до 200 наборов. Результат содержит уникальные значения, присутствующие минимум в двух источниках.").color(egui::Color32::from_gray(155)));
+                        let selected_records: i64 = sources.iter().filter(|source| self.multi_selected.contains(&source.id)).map(|source| source.record_count).sum();
+                        let selected_pairs = self.multi_selected.len().saturating_mul(self.multi_selected.len().saturating_sub(1)) / 2;
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new("ВЫБРАНО ИСТОЧНИКОВ").small().color(egui::Color32::from_gray(145)));
+                                    ui.heading(format!("{}", self.multi_selected.len()));
+                                });
+                                ui.separator();
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new("ВСЕГО ЗАПИСЕЙ").small().color(egui::Color32::from_gray(145)));
+                                    ui.heading(format!("{selected_records}"));
+                                });
+                                ui.separator();
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new("УНИКАЛЬНЫХ ПАР").small().color(egui::Color32::from_gray(145)));
+                                    ui.heading(format!("{selected_pairs}"));
+                                });
+                            });
+                            ui.label("Нулевые и пустые источники можно снять с выбора — они не добавят полезных совпадений.");
+                        });
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.add_enabled_ui(!busy, |ui| {
                                 ui.horizontal(|ui| {
@@ -930,7 +951,9 @@ impl eframe::App for SnapshotApp{
                             if self.all_pairs_rx.is_some() {
                                 let (done,total)=self.all_pairs_progress.lock().map(|state|*state).unwrap_or((0,0));
                                 let fraction=if total>0{done as f32/total as f32}else{0.0};
-                                ui.add(egui::ProgressBar::new(fraction.clamp(0.0,1.0)).show_percentage().text(format!("Все пары: {done} / {total}")));
+                                ui.horizontal(|ui| { ui.spinner(); ui.strong("Сравнение всех пар выполняется"); });
+                                ui.add(egui::ProgressBar::new(fraction.clamp(0.0,1.0)).show_percentage().text(format!("Проверено пар: {done} / {total}")));
+                                ui.label("В работе до четырёх SQLite-запросов одновременно. Остановка срабатывает после завершения текущего запроса.");
                                 if ui.button("Отменить сравнение всех пар").clicked(){self.all_pairs_cancel.store(true,Ordering::Relaxed);}
                             }
                             if let Some(results)=&self.all_pairs_result {
