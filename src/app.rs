@@ -72,6 +72,7 @@ pub struct SnapshotApp{
     result_page:usize,
     result_descending:bool,
     journal_entries:Vec<String>,
+    journal_show_errors:bool,
     import_cancel:Arc<AtomicBool>,
     import_started:Option<Instant>,
     resource_settings:ResourceSettings,
@@ -101,7 +102,7 @@ impl SnapshotApp{
             status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,multi_cancel:Arc::new(AtomicBool::new(false)),multi_interrupt:Arc::new(Mutex::new(None)),all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),self_test_rx:None,self_test_status:"Не запускался".into(),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
-            diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_entries:vec![],
+            diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_entries:vec![],journal_show_errors:false,
             import_cancel:Arc::new(AtomicBool::new(false)),import_started:None,
             resource_settings,resource_settings_status:"Параметры по умолчанию".into()
         }
@@ -610,8 +611,8 @@ impl eframe::App for SnapshotApp{
                         }
                     },
                     Err(error) if error.contains("import cancelled by user") =>
-                        "Импорт отменён; незавершённый источник и его частичные данные удалены.".into(),
-                    Err(error) => format!("Импорт завершился ошибкой; незавершённый источник удалён: {error}"),
+                        "Импорт остановлен. Уже записанные пакеты сохранены; повторный запуск продолжит дозаполнение без дублей.".into(),
+                    Err(error) => format!("Импорт прерван; записанные пакеты сохранены, источник помечен для повторной проверки: {error}"),
                 };
                 self.import_rx = None;
                 self.refresh_sources();
@@ -1209,7 +1210,7 @@ impl eframe::App for SnapshotApp{
                         ui.heading("Результаты сопоставления");
                         ui.add_space(8.0);
                         egui::Frame::group(ui.style()).show(ui, |ui| {
-                            ui.label(egui::RichText::new("ТОЧНЫХ СОВПАДЕНИЙ").small().color(egui::Color32::from_gray(145)));
+                            ui.label(egui::RichText::new("СТРОК В ТЕКУЩЕЙ ВЫБОРКЕ").small().color(egui::Color32::from_gray(145)));
                             ui.heading(egui::RichText::new(self.match_count.map(|n| n.to_string()).unwrap_or_else(|| "Ожидание результата…".into())).size(30.0));
                             ui.label(format!("A: {}    B: {}", source_label(&self.left_id), source_label(&self.right_id)));
                         });
@@ -1246,6 +1247,13 @@ impl eframe::App for SnapshotApp{
                                 self.result_page = 0;
                                 self.request_result_page();
                             }
+                            let has_filters = !self.result_query.trim().is_empty() || !self.result_field_filter.is_empty();
+                            if ui.add_enabled(has_filters && !busy, egui::Button::new("Сбросить фильтры")).clicked() {
+                                self.result_query.clear();
+                                self.result_field_filter.clear();
+                                self.result_page = 0;
+                                self.request_result_page();
+                            }
                             let sort_label = if self.result_descending { "Сортировка: Я → А" } else { "Сортировка: А → Я" };
                             if ui.add_enabled(self.match_count.is_some() && !busy, egui::Button::new(sort_label)).clicked() {
                                 self.result_descending = !self.result_descending;
@@ -1267,8 +1275,27 @@ impl eframe::App for SnapshotApp{
                             }
                         });
                         egui::Frame::group(ui.style()).show(ui, |ui| {
-                            if self.match_preview.is_empty() {
-                                ui.label("Нет строк на этой странице. Проверьте фильтр или запустите сопоставление.");
+                            if self.match_count.is_none() {
+                                ui.vertical_centered(|ui| {
+                                    ui.add_space(16.0);
+                                    ui.label(egui::RichText::new("Результаты ещё не загружены").strong());
+                                    ui.label("Сначала выполните точное или multi-source сопоставление.");
+                                    ui.add_space(16.0);
+                                });
+                            } else if self.match_count == Some(0) {
+                                ui.vertical_centered(|ui| {
+                                    ui.add_space(16.0);
+                                    if !self.result_query.trim().is_empty() || !self.result_field_filter.is_empty() {
+                                        ui.label(egui::RichText::new("По заданным фильтрам ничего не найдено").strong());
+                                        ui.label("Измените запрос или сбросьте фильтры, чтобы увидеть исходную выборку.");
+                                    } else {
+                                        ui.label(egui::RichText::new("Точных совпадений нет").strong());
+                                        ui.label("Для выбранной пары источников совпадающие значения не обнаружены.");
+                                    }
+                                    ui.add_space(16.0);
+                                });
+                            } else if self.match_preview.is_empty() {
+                                ui.label("На этой странице нет строк. Вернитесь на предыдущую страницу или обновите выборку.");
                             } else {
                                 egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                                     for row in &self.match_preview {
@@ -1317,16 +1344,28 @@ impl eframe::App for SnapshotApp{
                         ui.heading("Журнал операций");
                         ui.label(egui::RichText::new("История сопоставлений сохраняется в локальной базе и доступна после перезапуска приложения.").color(egui::Color32::from_gray(150)));
                         ui.horizontal(|ui| {
-                            if ui.button("Обновить историю").clicked() {
+                            let history_selected = !self.journal_show_errors;
+                            if ui.selectable_label(history_selected, "История операций").clicked() {
+                                self.journal_show_errors = false;
                                 self.journal_entries = self.db.as_ref().and_then(|db| db.recent_operations(200).ok()).unwrap_or_default();
                             }
-                            if ui.button("Показать ошибки импорта").clicked() {
+                            if ui.selectable_label(self.journal_show_errors, "Ошибки импорта").clicked() {
+                                self.journal_show_errors = true;
                                 self.journal_entries = self.db.as_ref().and_then(|db| db.recent_errors(500).ok()).unwrap_or_default()
                                     .into_iter().map(|(source,no,message)| format!("Источник {source} · запись {no} · {message}")).collect();
                             }
+                            if ui.button("↻ Обновить").clicked() {
+                                self.journal_entries = if self.journal_show_errors {
+                                    self.db.as_ref().and_then(|db| db.recent_errors(500).ok()).unwrap_or_default()
+                                        .into_iter().map(|(source,no,message)| format!("Источник {source} · запись {no} · {message}")).collect()
+                                } else {
+                                    self.db.as_ref().and_then(|db| db.recent_operations(200).ok()).unwrap_or_default()
+                                };
+                            }
                         });
+                        ui.label(egui::RichText::new(format!("{} записей · последние {}", self.journal_entries.len(), if self.journal_show_errors { "500 ошибок импорта" } else { "200 операций" })).small().color(egui::Color32::from_gray(145)));
                         egui::Frame::group(ui.style()).show(ui, |ui| {
-                            if self.journal_entries.is_empty() { ui.label("История пока пуста. Завершённые и отменённые операции появятся здесь."); }
+                            if self.journal_entries.is_empty() { ui.label(if self.journal_show_errors { "Ошибок импорта нет. Если они появятся, здесь будут источник, номер записи и причина." } else { "История пока пуста. Завершённые, отменённые и прерванные операции появятся здесь." }); }
                             else {
                                 egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
                                     for entry in &self.journal_entries {
