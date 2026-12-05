@@ -48,6 +48,7 @@ type AllPairsResult = Result<Vec<(i64, i64, u64)>, String>;
 type WarmResult = Result<u64, String>;
 type TextResult = Result<String, String>;
 type JournalResult = Result<JournalData, String>;
+type DiskSpaceResult = Result<u64, String>;
 enum JournalData { Operations(Vec<OperationEntry>), Errors(Vec<ImportErrorEntry>) }
 
 pub struct SnapshotApp{
@@ -105,6 +106,8 @@ pub struct SnapshotApp{
     result_page:usize,
     result_descending:bool,
     journal_rx:Option<Receiver<JournalResult>>,
+    disk_space_rx:Option<Receiver<DiskSpaceResult>>,
+    disk_space_bytes:Option<u64>,
     journal_entries:Vec<OperationEntry>,
     journal_errors:Vec<ImportErrorEntry>,
     journal_show_errors:bool,
@@ -137,7 +140,7 @@ impl SnapshotApp{
             status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,multi_cancel:Arc::new(AtomicBool::new(false)),multi_interrupt:Arc::new(Mutex::new(None)),all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),self_test_rx:None,self_test_status:"Не запускался".into(),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
-            diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_rx:None,journal_entries:vec![],journal_errors:vec![],journal_show_errors:false,
+            diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_rx:None,disk_space_rx:None,disk_space_bytes:None,journal_entries:vec![],journal_errors:vec![],journal_show_errors:false,
             import_cancel:Arc::new(AtomicBool::new(false)),import_started:None,
             resource_settings,resource_settings_status:"Параметры по умолчанию".into()
         }
@@ -149,6 +152,16 @@ impl SnapshotApp{
         thread::spawn(move || {
             let result = discover_known_sources(std::path::Path::new("D:\\baza"))
                 .map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+    }
+    fn refresh_disk_space(&mut self) {
+        if self.disk_space_rx.is_some() { return; }
+        let path = PathBuf::from(&self.data_dir);
+        let (tx, rx) = bounded(1);
+        self.disk_space_rx = Some(rx);
+        thread::spawn(move || {
+            let result = fs2::available_space(&path).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
     }
@@ -526,6 +539,7 @@ impl eframe::App for SnapshotApp{
             Some(Ok(Ok((path, db, resource_settings, settings_result)))) => {
                 self.data_dir_switch_rx = None;
                 self.db = Some(db);
+                self.disk_space_bytes = None;
                 self.selected_source_id = None;
                 self.confirm_delete_source = None;
                 self.data_dir = path.display().to_string();
@@ -556,6 +570,14 @@ impl eframe::App for SnapshotApp{
                 self.status = "Поток подключения хранилища завершился аварийно".into();
             }
             Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None => {}
+        }
+        let disk_space_poll = self.disk_space_rx.as_ref().map(|rx| rx.try_recv());
+        match disk_space_poll {
+            Some(Ok(Ok(bytes))) => { self.disk_space_bytes = Some(bytes); self.disk_space_rx = None; }
+            Some(Ok(Err(error))) => { self.disk_space_rx = None; self.disk_space_bytes = None; self.status = format!("Не удалось получить свободное место: {error}"); }
+            Some(Err(TryRecvError::Disconnected)) => { self.disk_space_rx = None; self.disk_space_bytes = None; self.status = "Проверка свободного места завершилась аварийно".into(); }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(250)),
             None => {}
         }
         let journal_poll = self.journal_rx.as_ref().map(|rx| rx.try_recv());
@@ -1762,12 +1784,22 @@ impl eframe::App for SnapshotApp{
                         }
                     }
                     Page::Settings => {
+                        if self.disk_space_bytes.is_none() && self.disk_space_rx.is_none() { self.refresh_disk_space(); }
                         ui.heading("Настройки хранилища");
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.label("КАТАЛОГ ДАННЫХ");
                             ui.monospace(&self.data_dir);
-                            let free = fs2::available_space(PathBuf::from(&self.data_dir).as_path()).unwrap_or(0);
-                            ui.label(format!("Свободно: {:.1} GiB", free as f64 / 1073741824.0));
+                            ui.horizontal(|ui| {
+                                match self.disk_space_bytes {
+                                    Some(free) => { ui.label(format!("Свободно: {:.1} GiB", free as f64 / 1073741824.0)); }
+                                    None if self.disk_space_rx.is_some() => { ui.spinner(); ui.label("Проверяем свободное место…"); }
+                                    None => { ui.label("Свободное место пока не определено"); }
+                                }
+                                if ui.add_enabled(self.disk_space_rx.is_none(), egui::Button::new("↻ Обновить")).clicked() {
+                                    self.disk_space_bytes = None;
+                                    self.refresh_disk_space();
+                                }
+                            });
                             if ui.add_enabled(!busy && self.startup_rx.is_none(), egui::Button::new("Изменить каталог…")).clicked()
                                 && let Some(path) = rfd::FileDialog::new().pick_folder() {
                                 self.change_data_dir(path);
