@@ -38,6 +38,7 @@ fn source_status_color(status: &str) -> egui::Color32 {
 type StartupResult = Result<(Database, Vec<DiscoveredFile>), String>;
 type SourcesResult = Result<Vec<SourceInfo>, String>;
 type DeleteSourceResult = Result<i64, String>;
+type DatabaseSwitchResult = Result<(PathBuf, Database, ResourceSettings, Result<(), String>), String>;
 type DiscoveryResult = Result<Vec<DiscoveredFile>, String>;
 type ImportResult = Result<(Result<(ImportStats, String), String>, Database), String>;
 type DiagnosticResult = Result<(String, bool, String), String>;
@@ -67,6 +68,7 @@ pub struct SnapshotApp{
     discovery_rx:Option<Receiver<DiscoveryResult>>,
     source_refresh_rx:Option<Receiver<SourcesResult>>,
     delete_source_rx:Option<Receiver<DeleteSourceResult>>,
+    data_dir_switch_rx:Option<Receiver<DatabaseSwitchResult>>,
     import_rx:Option<Receiver<ImportResult>>,
     diagnostic_rx:Option<Receiver<DiagnosticResult>>,
     diagnostic_passed:bool,
@@ -130,7 +132,7 @@ impl SnapshotApp{
         });
         Self{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
-            db:None,sources:vec![],selected_source_id:None,confirm_delete_source:None,discovered_files:vec![],startup_rx:Some(startup_rx),discovery_rx:None,source_refresh_rx:None,delete_source_rx:None,
+            db:None,sources:vec![],selected_source_id:None,confirm_delete_source:None,discovered_files:vec![],startup_rx:Some(startup_rx),discovery_rx:None,source_refresh_rx:None,delete_source_rx:None,data_dir_switch_rx:None,
             left_id:String::new(),right_id:String::new(),match_count:None,
             status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,multi_cancel:Arc::new(AtomicBool::new(false)),multi_interrupt:Arc::new(Mutex::new(None)),all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),self_test_rx:None,self_test_status:"Не запускался".into(),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
@@ -185,42 +187,32 @@ impl SnapshotApp{
         });
     }
     fn change_data_dir(&mut self, path: PathBuf) {
-        if self.source_refresh_rx.is_some() || self.delete_source_rx.is_some() || self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() || self.discovery_rx.is_some() { self.status="Нельзя менять каталог во время активной операции".into(); return; }
-        if let Err(e)=std::fs::create_dir_all(&path) { self.status=format!("Не удалось создать каталог: {e}"); return; }
-        match Database::open(&path.join("snapshot.sqlite")) {
-            Ok(db) => {
-                self.db=Some(db);
-                self.selected_source_id=None;
-                self.confirm_delete_source=None;
-                self.data_dir=path.display().to_string();
-                self.left_id.clear();
-                self.right_id.clear();
-                self.match_count=None;
-                self.match_preview.clear();
-                self.journal_entries.clear();
-                self.journal_errors.clear();
-                self.import_stats=Arc::new(Mutex::new(ImportStats::default()));
-                self.import_started=None;
-                self.import_cancel.store(false,Ordering::Relaxed);
-                self.export_path=PathBuf::from(&self.data_dir).join("matches.csv").display().to_string();
-                let resource_path=PathBuf::from(&self.data_dir).join("snapshot.resources.json");
-                self.resource_settings=std::fs::read_to_string(resource_path).ok()
-                    .and_then(|json|serde_json::from_str::<ResourceSettings>(&json).ok()).unwrap_or_default();
-                self.resource_settings.clamp();
-                self.resource_settings_status="Параметры загружены из каталога данных".into();
+        if self.data_dir_switch_rx.is_some() || self.source_refresh_rx.is_some() || self.delete_source_rx.is_some() || self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() || self.discovery_rx.is_some() {
+            self.status = "Нельзя менять каталог во время активной операции".into();
+            return;
+        }
+        let (tx, rx) = bounded(1);
+        self.data_dir_switch_rx = Some(rx);
+        self.status = format!("Подключаем хранилище {}…", path.display());
+        thread::spawn(move || {
+            let result = (|| -> anyhow::Result<(PathBuf, Database, ResourceSettings, Result<(), String>)> {
+                std::fs::create_dir_all(&path)?;
+                let db = Database::open(&path.join("snapshot.sqlite"))?;
+                let resource_path = path.join("snapshot.resources.json");
+                let mut resource_settings = std::fs::read_to_string(resource_path).ok()
+                    .and_then(|json| serde_json::from_str::<ResourceSettings>(&json).ok())
+                    .unwrap_or_default();
+                resource_settings.clamp();
                 let settings_result = std::env::current_exe()
                     .ok()
                     .and_then(|exe| exe.parent().map(|parent| parent.join("snapshot.settings")))
                     .ok_or_else(|| std::io::Error::other("не удалось определить каталог EXE"))
-                    .and_then(|settings| std::fs::write(settings, &self.data_dir));
-                self.refresh_sources();
-                self.status = match settings_result {
-                    Ok(()) => "Каталог данных изменён; настройка сохранена".into(),
-                    Err(error) => format!("Каталог данных изменён, но настройка не сохранена: {error}"),
-                };
-            }
-            Err(e)=>self.status=format!("Ошибка открытия базы в новом каталоге: {e}"),
-        }
+                    .and_then(|settings| std::fs::write(settings, path.display().to_string()))
+                    .map_err(|error| error.to_string());
+                Ok((path, db, resource_settings, settings_result))
+            })().map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
     }
     fn request_result_page(&mut self) {
         if self.result_page_rx.is_some() || self.match_rx.is_some() { return; }
@@ -540,6 +532,43 @@ impl eframe::App for SnapshotApp{
             Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             None => {}
         }
+        let data_dir_switch_poll = self.data_dir_switch_rx.as_ref().map(|rx| rx.try_recv());
+        match data_dir_switch_poll {
+            Some(Ok(Ok((path, db, resource_settings, settings_result)))) => {
+                self.data_dir_switch_rx = None;
+                self.db = Some(db);
+                self.selected_source_id = None;
+                self.confirm_delete_source = None;
+                self.data_dir = path.display().to_string();
+                self.left_id.clear();
+                self.right_id.clear();
+                self.match_count = None;
+                self.match_preview.clear();
+                self.journal_entries.clear();
+                self.journal_errors.clear();
+                self.import_stats = Arc::new(Mutex::new(ImportStats::default()));
+                self.import_started = None;
+                self.import_cancel.store(false, Ordering::Relaxed);
+                self.export_path = path.join("matches.csv").display().to_string();
+                self.resource_settings = resource_settings;
+                self.resource_settings_status = "Параметры загружены из каталога данных".into();
+                self.refresh_sources();
+                self.status = match settings_result {
+                    Ok(()) => "Каталог данных изменён; настройка сохранена".into(),
+                    Err(error) => format!("Каталог данных изменён, но настройка не сохранена: {error}"),
+                };
+            }
+            Some(Ok(Err(error))) => {
+                self.data_dir_switch_rx = None;
+                self.status = format!("Не удалось подключить новое хранилище: {error}");
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.data_dir_switch_rx = None;
+                self.status = "Поток подключения хранилища завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None => {}
+        }
         let journal_poll = self.journal_rx.as_ref().map(|rx| rx.try_recv());
         match journal_poll {
             Some(Ok(Ok(JournalData::Operations(entries)))) => {
@@ -768,7 +797,7 @@ impl eframe::App for SnapshotApp{
             }
             None => {}
         }
-        let busy = self.source_refresh_rx.is_some() || self.delete_source_rx.is_some() || self.journal_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some() || self.discovery_rx.is_some();
+        let busy = self.data_dir_switch_rx.is_some() || self.source_refresh_rx.is_some() || self.delete_source_rx.is_some() || self.journal_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some() || self.discovery_rx.is_some();
         let records: i64 = self.sources.iter().map(|s| s.record_count).sum();
         let ready = self.db.is_some();
         egui::Panel::top("top").show(ui, |ui| {
