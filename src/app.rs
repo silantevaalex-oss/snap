@@ -37,6 +37,7 @@ fn source_status_color(status: &str) -> egui::Color32 {
 
 type StartupResult = Result<(Database, Vec<DiscoveredFile>), String>;
 type SourcesResult = Result<Vec<SourceInfo>, String>;
+type DeleteSourceResult = Result<i64, String>;
 type DiscoveryResult = Result<Vec<DiscoveredFile>, String>;
 type ImportResult = Result<(Result<(ImportStats, String), String>, Database), String>;
 type DiagnosticResult = Result<(String, bool, String), String>;
@@ -63,6 +64,7 @@ pub struct SnapshotApp{
     startup_rx:Option<Receiver<StartupResult>>,
     discovery_rx:Option<Receiver<DiscoveryResult>>,
     source_refresh_rx:Option<Receiver<SourcesResult>>,
+    delete_source_rx:Option<Receiver<DeleteSourceResult>>,
     import_rx:Option<Receiver<ImportResult>>,
     diagnostic_rx:Option<Receiver<DiagnosticResult>>,
     diagnostic_passed:bool,
@@ -125,7 +127,7 @@ impl SnapshotApp{
         });
         Self{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
-            db:None,sources:vec![],selected_source_id:None,confirm_delete_source:None,discovered_files:vec![],startup_rx:Some(startup_rx),discovery_rx:None,source_refresh_rx:None,
+            db:None,sources:vec![],selected_source_id:None,confirm_delete_source:None,discovered_files:vec![],startup_rx:Some(startup_rx),discovery_rx:None,source_refresh_rx:None,delete_source_rx:None,
             left_id:String::new(),right_id:String::new(),match_count:None,
             status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,multi_cancel:Arc::new(AtomicBool::new(false)),multi_interrupt:Arc::new(Mutex::new(None)),all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),self_test_rx:None,self_test_status:"Не запускался".into(),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
@@ -162,7 +164,7 @@ impl SnapshotApp{
         });
     }
     fn change_data_dir(&mut self, path: PathBuf) {
-        if self.source_refresh_rx.is_some() || self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() || self.discovery_rx.is_some() { self.status="Нельзя менять каталог во время активной операции".into(); return; }
+        if self.source_refresh_rx.is_some() || self.delete_source_rx.is_some() || self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() || self.discovery_rx.is_some() { self.status="Нельзя менять каталог во время активной операции".into(); return; }
         if let Err(e)=std::fs::create_dir_all(&path) { self.status=format!("Не удалось создать каталог: {e}"); return; }
         match Database::open(&path.join("snapshot.sqlite")) {
             Ok(db) => {
@@ -492,6 +494,31 @@ impl eframe::App for SnapshotApp{
             Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             None => {}
         }
+        let delete_source_poll = self.delete_source_rx.as_ref().map(|rx| rx.try_recv());
+        match delete_source_poll {
+            Some(Ok(Ok(source_id))) => {
+                self.delete_source_rx = None;
+                self.status = format!("Источник #{source_id} и его записи удалены из индекса");
+                self.selected_source_id = None;
+                self.confirm_delete_source = None;
+                self.multi_selected.retain(|id| *id != source_id);
+                if self.left_id == source_id.to_string() { self.left_id.clear(); self.match_count = None; self.match_preview.clear(); }
+                if self.right_id == source_id.to_string() { self.right_id.clear(); self.match_count = None; self.match_preview.clear(); }
+                self.refresh_sources();
+            }
+            Some(Ok(Err(error))) => {
+                self.delete_source_rx = None;
+                self.confirm_delete_source = None;
+                self.status = format!("Не удалось удалить источник: {error}");
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.delete_source_rx = None;
+                self.confirm_delete_source = None;
+                self.status = "Поток удаления источника завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None => {}
+        }
         let discovery_poll = self.discovery_rx.as_ref().map(|rx| rx.try_recv());
         match discovery_poll {
             Some(Ok(Ok(files))) => { self.discovered_files = files; self.discovery_rx = None; }
@@ -697,7 +724,7 @@ impl eframe::App for SnapshotApp{
             }
             None => {}
         }
-        let busy = self.source_refresh_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some() || self.discovery_rx.is_some();
+        let busy = self.source_refresh_rx.is_some() || self.delete_source_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some() || self.discovery_rx.is_some();
         let records: i64 = self.sources.iter().map(|s| s.record_count).sum();
         let ready = self.db.is_some();
         egui::Panel::top("top").show(ui, |ui| {
@@ -870,23 +897,18 @@ impl eframe::App for SnapshotApp{
                                                     ui.colored_label(egui::Color32::from_rgb(235, 181, 91), "Подтвердите удаление индексированных данных.");
                                                     ui.horizontal(|ui| {
                                                         if ui.add_enabled(can_delete, egui::Button::new("Подтвердить удаление")).clicked() {
-                                                            let result = self.db.as_mut().ok_or_else(|| anyhow::anyhow!("база данных недоступна"))
-                                                                .and_then(|db| db.delete_source(source.id));
-                                                            match result {
-                                                                Ok(()) => {
-                                                                    self.status = format!("Источник #{} и его записи удалены из индекса", source.id);
-                                                                    self.selected_source_id = None;
-                                                                    self.confirm_delete_source = None;
-                                                                    self.refresh_sources();
-                                                                    self.multi_selected.retain(|id| *id != source.id);
-                                                                    if self.left_id == source.id.to_string() { self.left_id.clear(); self.match_count = None; self.match_preview.clear(); }
-                                                                    if self.right_id == source.id.to_string() { self.right_id.clear(); self.match_count = None; self.match_preview.clear(); }
-                                                                }
-                                                                Err(error) => {
-                                                                    self.status = format!("Не удалось удалить источник: {error}");
-                                                                    self.confirm_delete_source = None;
-                                                                }
-                                                            }
+                                                            let source_id = source.id;
+                                                            let db_path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+                                                            let (tx, rx) = bounded(1);
+                                                            self.delete_source_rx = Some(rx);
+                                                            self.status = format!("Удаление источника #{source_id}: удаляем записи из локального индекса…");
+                                                            thread::spawn(move || {
+                                                                let result = Database::open(&db_path)
+                                                                    .and_then(|mut db| db.delete_source(source_id))
+                                                                    .map(|()| source_id)
+                                                                    .map_err(|error| error.to_string());
+                                                                let _ = tx.send(result);
+                                                            });
                                                         }
                                                         if ui.button("Отмена").clicked() { self.confirm_delete_source = None; }
                                                     });
