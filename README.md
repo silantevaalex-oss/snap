@@ -100,7 +100,7 @@ To prepare dependencies for an offline machine, run `prepare_offline.bat` once o
 
 ## Live import control and storage location
 
-The Monitoring page receives periodic progress snapshots with physical bytes read, total input bytes, parsed records, inserted rows, duplicates and errors. Import runs on a worker thread. The user can request cancellation; cancellation is cooperative at input-record/chunk boundaries and deletes the incomplete source so partial data is not mistaken for a finished import. This preserves committed batches rather than rolling them back. A retry replays the file from byte zero; it is idempotent, but it does not seek directly to the last checkpoint.
+The Monitoring page receives periodic progress snapshots with physical bytes read, total input bytes, parsed records, inserted rows, duplicates and errors. Import runs on a worker thread. The user can request cancellation; cancellation is cooperative at input-record/chunk boundaries and marks the source as paused while preserving committed batches; the partial source is not marked completed. This preserves committed batches rather than rolling them back. A retry replays the file from byte zero; it is idempotent, but it does not seek directly to the last checkpoint.
 
 The Settings page lets the user choose the data directory. The choice is persisted in `snapshot.settings` beside the executable; `SNAPSHOT_DATA_DIR` overrides it. The default remains `D:\SnapshotData`. Resource settings are stored as `snapshot.resources.json` inside the selected data directory and are applied to the next import. The CPU percentage is a cooperative parser duty target, not an operating-system hard CPU quota.
 
