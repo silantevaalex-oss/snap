@@ -71,7 +71,7 @@ impl Database {
                kind TEXT NOT NULL,
                details TEXT NOT NULL DEFAULT '',
                status TEXT NOT NULL,
-               started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+               started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now')),
                finished_at TEXT,
                result_count INTEGER,
                error TEXT
@@ -256,7 +256,7 @@ impl Database {
             .context("operation result count exceeds SQLite INTEGER range")?;
         self.conn.execute(
             "UPDATE operation_journal
-             SET status=?1, finished_at=CURRENT_TIMESTAMP, result_count=?2, error=?3
+             SET status=?1, finished_at=strftime('%Y-%m-%d %H:%M:%f','now'), result_count=?2, error=?3
              WHERE id=?4",
             params![status, count, error.map(|value| value.chars().take(1000).collect::<String>()), operation_id],
         )?;
@@ -266,7 +266,9 @@ impl Database {
     /// Return recent operation history, newest first.
     pub fn recent_operations(&self, limit: u32) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id,kind,details,status,started_at,finished_at,result_count,error
+            "SELECT id,kind,details,status,started_at,finished_at,result_count,error,
+                    CASE WHEN finished_at IS NULL THEN NULL
+                         ELSE MAX(0,(julianday(finished_at)-julianday(started_at))*86400000) END
              FROM operation_journal ORDER BY id DESC LIMIT ?1"
         )?;
         let rows = stmt.query_map([limit.min(1000)], |row| {
@@ -278,9 +280,11 @@ impl Database {
             let finished: Option<String> = row.get(5)?;
             let count: Option<i64> = row.get(6)?;
             let error: Option<String> = row.get(7)?;
+            let duration_ms: Option<f64> = row.get(8)?;
             Ok(format!(
-                "#{id} · {kind} · {status} · {started}{}{}{}",
+                "#{id} · {kind} · {status} · {started}{}{}{}{}",
                 finished.map(|value| format!(" → {value}")).unwrap_or_default(),
+                duration_ms.map(|value| format!(" · {:.0} мс", value)).unwrap_or_default(),
                 count.map(|value| format!(" · результат: {value}")).unwrap_or_default(),
                 if details.is_empty() { String::new() } else { format!(" · {details}") },
             ) + &error.map(|value| format!(" · ошибка: {value}")).unwrap_or_default())
