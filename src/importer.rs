@@ -61,9 +61,18 @@ pub fn import_file_with_progress(
     }
     let path_text = path.to_string_lossy().to_string();
     let bytes_total = std::fs::metadata(path).map(|m|m.len()).unwrap_or(0);
-    // Hash in bounded memory before creating the source. This also detects
-    // identical datasets copied or renamed to another path.
-    let fingerprint = fingerprint_file(path)?;
+    // Fingerprinting is a separate streaming phase. Publish byte progress so
+    // very large files never look like a hung application in the monitor.
+    if let Ok(mut state) = progress.lock() {
+        state.bytes_total = bytes_total;
+        state.bytes_read = 0;
+        state.message = "Подготовка источника: вычисление SHA-256…".into();
+    }
+    let fingerprint = fingerprint_file(path, &progress, &cancel)?;
+    if let Ok(mut state) = progress.lock() {
+        state.bytes_read = 0;
+        state.message = "Хеш готов · начинается чтение данных".into();
+    }
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let byte_counter = Arc::new(AtomicU64::new(0));
     let counted_file = CountingReader { inner: file, count: Arc::clone(&byte_counter) };
@@ -208,14 +217,27 @@ fn validate_delimited_header(path: &Path, delimiter: u8) -> Result<()> {
     Ok(())
 }
 
-fn fingerprint_file(path: &Path) -> Result<String> {
+fn fingerprint_file(
+    path: &Path,
+    progress: &Arc<Mutex<ImportStats>>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<String> {
     let mut file = File::open(path).with_context(|| format!("open {} for fingerprint", path.display()))?;
     let mut hasher = Sha256::new();
-    let mut buffer = vec![0u8; 4 * 1024 * 1024];
+    let mut buffer = vec![0u8; 1024 * 1024];
+    let mut bytes_read = 0u64;
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            anyhow::bail!("import cancelled by user during source fingerprinting");
+        }
         let read = file.read(&mut buffer)?;
         if read == 0 { break; }
         hasher.update(&buffer[..read]);
+        bytes_read += read as u64;
+        if let Ok(mut state) = progress.lock() {
+            state.bytes_read = bytes_read;
+            state.message = format!("Подготовка источника · SHA-256 · {:.1}%", if state.bytes_total > 0 { bytes_read as f64 * 100.0 / state.bytes_total as f64 } else { 0.0 });
+        }
     }
     Ok(format!("{:x}", hasher.finalize()))
 }
