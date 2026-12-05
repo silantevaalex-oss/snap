@@ -156,7 +156,7 @@ impl SnapshotApp{
         }
     }
     fn change_data_dir(&mut self, path: PathBuf) {
-        if self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() { self.status="Нельзя менять каталог во время активной операции".into(); return; }
+        if self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() || self.discovery_rx.is_some() { self.status="Нельзя менять каталог во время активной операции".into(); return; }
         if let Err(e)=std::fs::create_dir_all(&path) { self.status=format!("Не удалось создать каталог: {e}"); return; }
         match Database::open(&path.join("snapshot.sqlite")) {
             Ok(db) => {
@@ -674,7 +674,7 @@ impl eframe::App for SnapshotApp{
             }
             None => {}
         }
-        let busy = self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some();
+        let busy = self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some() || self.discovery_rx.is_some();
         let records: i64 = self.sources.iter().map(|s| s.record_count).sum();
         let ready = self.db.is_some();
         egui::Panel::top("top").show(ui, |ui| {
