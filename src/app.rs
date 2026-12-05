@@ -1504,7 +1504,29 @@ impl eframe::App for SnapshotApp{
                         });
                         ui.add_space(10.0);
                         ui.heading("Доступные наборы");
-                        for source in &sources { ui.label(format!("{}  ·  {} записей  ·  {}  ·  #{}", source.name, source.record_count, source_status_label(&source.status), source.id)); }
+                        ui.label(egui::RichText::new(format!("{} источников · выберите минимум два набора для сопоставления", sources.len())).small().color(egui::Color32::from_gray(145)));
+                        egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                            egui::Grid::new("multi_source_inventory")
+                                .striped(true)
+                                .num_columns(4)
+                                .spacing(egui::vec2(14.0, 7.0))
+                                .show(ui, |ui| {
+                                    ui.label(egui::RichText::new("ИСТОЧНИК").small().strong().color(egui::Color32::from_gray(145)));
+                                    ui.label(egui::RichText::new("ЗАПИСЕЙ").small().strong().color(egui::Color32::from_gray(145)));
+                                    ui.label(egui::RichText::new("СТАТУС").small().strong().color(egui::Color32::from_gray(145)));
+                                    ui.label(egui::RichText::new("ID").small().strong().color(egui::Color32::from_gray(145)));
+                                    ui.end_row();
+                                    for source in &sources {
+                                        ui.label(egui::RichText::new(&source.name).strong());
+                                        ui.label(egui::RichText::new(source.record_count.to_string()).monospace());
+                                        ui.label(egui::RichText::new(source_status_label(&source.status))
+                                            .color(source_status_color(&source.status)));
+                                        ui.label(egui::RichText::new(format!("#{}", source.id)).small().monospace()
+                                            .color(egui::Color32::from_gray(145)));
+                                        ui.end_row();
+                                    }
+                                });
+                        });
                     }
                     Page::Results => {
                         ui.heading("Результаты сопоставления");
@@ -1760,56 +1782,47 @@ impl eframe::App for SnapshotApp{
                                     });
                                 });
                             } else {
-                                egui::ScrollArea::vertical().max_height(600.0).show(ui, |ui| {
-                                    for entry in &self.journal_entries {
-                                        let (status_label, status_color) = match entry.status.as_str() {
-                                            "completed" => ("ЗАВЕРШЕНО", egui::Color32::from_rgb(104, 198, 146)),
-                                            "cancelled" => ("ОТМЕНЕНО", egui::Color32::from_rgb(235, 181, 91)),
-                                            "failed" => ("ОШИБКА", egui::Color32::from_rgb(225, 119, 119)),
-                                            "running" => ("ВЫПОЛНЯЕТСЯ", egui::Color32::from_rgb(112, 174, 231)),
-                                            _ => ("НЕИЗВЕСТНО", egui::Color32::from_gray(160)),
-                                        };
-                                        egui::Frame::group(ui.style()).show(ui, |ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.label(egui::RichText::new(format!("#{} · {}", entry.id, entry.kind)).strong());
-                                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                    egui::Frame::new()
-                                                        .fill(status_color.gamma_multiply(0.14))
-                                                        .corner_radius(egui::CornerRadius::same(5))
-                                                        .inner_margin(egui::Margin::symmetric(7, 3))
-                                                        .show(ui, |ui| {
-                                                            ui.label(egui::RichText::new(status_label).small().strong().color(status_color));
-                                                        });
-                                                });
-                                            });
-                                            ui.label(egui::RichText::new(&entry.started_at).small().color(egui::Color32::from_gray(145)));
-                                            if !entry.details.is_empty() {
-                                                ui.label(egui::RichText::new(&entry.details).color(egui::Color32::from_rgb(184, 199, 216)));
+                                egui::ScrollArea::both().max_height(600.0).auto_shrink([false, false]).show(ui, |ui| {
+                                    egui::Grid::new("operation_journal_table")
+                                        .striped(true)
+                                        .num_columns(5)
+                                        .spacing(egui::vec2(13.0, 8.0))
+                                        .show(ui, |ui| {
+                                            for heading in ["ОПЕРАЦИЯ", "НАЧАЛО", "СТАТУС", "РЕЗУЛЬТАТ", "ВРЕМЯ"] {
+                                                ui.label(egui::RichText::new(heading).small().strong().color(egui::Color32::from_gray(145)));
                                             }
-                                            ui.horizontal_wrapped(|ui| {
-                                                if let Some(count) = entry.result_count {
-                                                    ui.label(format!("Результат: {count}"));
+                                            ui.end_row();
+                                            for entry in &self.journal_entries {
+                                                let (status_label, status_color) = match entry.status.as_str() {
+                                                    "completed" => ("ЗАВЕРШЕНО", egui::Color32::from_rgb(104, 198, 146)),
+                                                    "cancelled" => ("ОТМЕНЕНО", egui::Color32::from_rgb(235, 181, 91)),
+                                                    "failed" => ("ОШИБКА", egui::Color32::from_rgb(225, 119, 119)),
+                                                    "running" => ("ВЫПОЛНЯЕТСЯ", egui::Color32::from_rgb(112, 174, 231)),
+                                                    _ => ("НЕИЗВЕСТНО", egui::Color32::from_gray(160)),
+                                                };
+                                                ui.vertical(|ui| {
+                                                    ui.label(egui::RichText::new(format!("#{} · {}", entry.id, entry.kind)).strong());
+                                                    if !entry.details.is_empty() {
+                                                        ui.label(egui::RichText::new(&entry.details).small().color(egui::Color32::from_gray(145)));
+                                                    }
+                                                });
+                                                ui.label(egui::RichText::new(&entry.started_at).small().color(egui::Color32::from_gray(155)));
+                                                ui.label(egui::RichText::new(status_label).small().strong().color(status_color));
+                                                ui.label(entry.result_count.map(|count| count.to_string()).unwrap_or_else(|| "—".into()));
+                                                let duration = entry.duration_ms.map(|ms| {
+                                                    if ms >= 60_000.0 { format!("{:.1} мин", ms / 60_000.0) }
+                                                    else if ms >= 1_000.0 { format!("{:.2} с", ms / 1_000.0) }
+                                                    else { format!("{ms:.0} мс") }
+                                                }).unwrap_or_else(|| "—".into());
+                                                ui.label(duration);
+                                                ui.end_row();
+                                                if let Some(error) = &entry.error {
+                                                    ui.label(egui::RichText::new(format!("Ошибка: {error}"))
+                                                        .small().color(egui::Color32::from_rgb(225, 119, 119)));
+                                                    ui.end_row();
                                                 }
-                                                if let Some(ms) = entry.duration_ms {
-                                                    let duration = if ms >= 60_000.0 {
-                                                        format!("{:.1} мин", ms / 60_000.0)
-                                                    } else if ms >= 1_000.0 {
-                                                        format!("{:.2} с", ms / 1_000.0)
-                                                    } else {
-                                                        format!("{ms:.0} мс")
-                                                    };
-                                                    ui.label(format!("Длительность: {duration}"));
-                                                }
-                                                if let Some(finished) = &entry.finished_at {
-                                                    ui.label(format!("Завершено: {finished}"));
-                                                }
-                                            });
-                                            if let Some(error) = &entry.error {
-                                                ui.label(egui::RichText::new(error).color(egui::Color32::from_rgb(225, 119, 119)));
                                             }
                                         });
-                                        ui.add_space(5.0);
-                                    }
                                 });
                             }
                         }

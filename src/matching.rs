@@ -210,6 +210,33 @@ mod result_page_tests {
     }
 
     #[test]
+    fn exact_match_query_uses_existing_record_indexes() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("query-plan.sqlite")).unwrap();
+        let mut stmt = db.conn.prepare(
+            "EXPLAIN QUERY PLAN
+             SELECT a.value
+             FROM records a
+             JOIN records b ON b.value = a.value
+             WHERE a.source_id = ?1 AND b.source_id = ?2
+             ORDER BY a.value"
+        ).unwrap();
+        let plan = stmt.query_map([1_i64, 2_i64], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join(" | ");
+        assert!(
+            plan.contains("INDEX"),
+            "exact matching should use an index, actual query plan: {plan}"
+        );
+        assert!(
+            !plan.contains("SCAN a") && !plan.contains("SCAN b"),
+            "exact matching must not full-scan records aliases: {plan}"
+        );
+    }
+
+    #[test]
     fn result_pages_filter_sort_and_limit_exact_matches() {
         let dir = tempfile::tempdir().unwrap();
         let mut db = Database::open(&dir.path().join("results.sqlite")).unwrap();
