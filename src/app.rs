@@ -8,7 +8,7 @@ use crate::{database::Database, discovery::{discover_known_sources, DiscoveredFi
 enum Page{Overview,Import,Matching,Results,Monitoring,Journal,Settings}
 impl Page{
     fn all()->[(Self,&'static str);7]{[
-        (Self::Overview,"Обзор"),(Self::Import,"Импорт"),(Self::Matching,"Сопоставление"),
+        (Self::Overview,"Обзор"),(Self::Import,"Добавить адреса"),(Self::Matching,"Сопоставление"),
         (Self::Results,"Результаты"),(Self::Monitoring,"Мониторинг"),(Self::Journal,"Журнал"),
         (Self::Settings,"Настройки")
     ]}
@@ -776,7 +776,8 @@ impl eframe::App for SnapshotApp{
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.label(egui::RichText::new("ШАГ 1 · ВЫБЕРИТЕ ФАЙЛ С АДРЕСАМИ").small().strong().color(egui::Color32::from_gray(145)));
                             ui.horizontal(|ui| {
-                                let path_response = ui.add(egui::TextEdit::singleline(&mut self.file_path).hint_text("Сюда попадёт путь к выбранному файлу…").desired_width(460.0));
+                                let path_width = (ui.available_width() - 112.0).max(180.0);
+                                let path_response = ui.add(egui::TextEdit::singleline(&mut self.file_path).hint_text("Сюда попадёт путь к выбранному файлу…").desired_width(path_width));
                                 if path_response.changed() { self.diagnostic_report.clear(); self.diagnostic_passed = false; }
                                 if ui.button("📂 Обзор…").clicked()
                                     && let Some(p) = rfd::FileDialog::new()
@@ -1293,6 +1294,10 @@ impl eframe::App for SnapshotApp{
                         let speed = if elapsed > 0.0 { stats.bytes_read as f64 / 1048576.0 / elapsed } else { 0.0 };
                         let progress = if stats.bytes_total > 0 { (stats.bytes_read as f32 / stats.bytes_total as f32).clamp(0.0,1.0) } else { 0.0 };
                         egui::Frame::group(ui.style()).show(ui, |ui| {
+                            if !self.file_path.trim().is_empty() {
+                                let selected = PathBuf::from(self.file_path.trim());
+                                ui.label(egui::RichText::new(format!("ФАЙЛ · {}", selected.file_name().and_then(|v| v.to_str()).unwrap_or("выбранный источник"))).strong().color(egui::Color32::from_rgb(180, 207, 235)));
+                            }
                             ui.horizontal(|ui| {
                                 ui.label(if busy { "● ОПЕРАЦИЯ ВЫПОЛНЯЕТСЯ" } else { "○ НЕТ АКТИВНЫХ ОПЕРАЦИЙ" });
                                 if self.import_rx.is_some() && ui.button("Отменить импорт").clicked() { self.import_cancel.store(true,Ordering::Relaxed); }
