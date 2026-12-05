@@ -750,16 +750,38 @@ impl eframe::App for SnapshotApp{
                         ui.label(format!("Хранилище: {}", self.data_dir));
                     }
                     Page::Import => {
-                        ui.heading("Импорт источника");
-                        ui.label("Формат проверяется автоматически в фоновом потоке до записи в индекс.");
+                        ui.heading(egui::RichText::new("Добавить адреса и данные").size(27.0).strong());
+                        ui.label(egui::RichText::new("Здесь указывается файл с адресами, которые Snapshot должен проверить и добавить в локальный индекс.").color(egui::Color32::from_rgb(145, 164, 187)));
+                        ui.add_space(8.0);
+                        egui::Frame::new()
+                            .fill(egui::Color32::from_rgb(30, 48, 69))
+                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(62, 103, 148)))
+                            .corner_radius(egui::CornerRadius::same(9))
+                            .inner_margin(egui::Margin::symmetric(14, 11))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new("КУДА ДОБАВИТЬ ФАЙЛ").strong().color(egui::Color32::from_rgb(143, 190, 235)));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.label(egui::RichText::new("Импорт источника").small().color(egui::Color32::from_rgb(167, 190, 215)));
+                                    });
+                                });
+                                ui.add_space(4.0);
+                                ui.label(egui::RichText::new("Нажмите «Обзор…» ниже и выберите файл на компьютере. Или перетащите файл в поле пути, если удобнее указать его вручную.").color(egui::Color32::from_rgb(220, 230, 241)));
+                                ui.add_space(5.0);
+                                ui.label("Поддерживаемые форматы: CSV, TSV, JSONL, TXT, HEX и GZIP-архивы поддерживаемых файлов.");
+                                ui.label("Для обычного списка адресов подойдёт TXT: один адрес на строку. Для таблиц используйте CSV/TSV с колонкой адреса.");
+                                ui.label(egui::RichText::new("Важно: файл не отправляется в интернет. Он читается локально и сначала проходит проверку формата.").small().color(egui::Color32::from_rgb(155, 204, 177)));
+                            });
                         ui.add_space(10.0);
                         egui::Frame::group(ui.style()).show(ui, |ui| {
-                            ui.label(egui::RichText::new("ШАГ 1 · ФАЙЛ").small().strong().color(egui::Color32::from_gray(145)));
+                            ui.label(egui::RichText::new("ШАГ 1 · ВЫБЕРИТЕ ФАЙЛ С АДРЕСАМИ").small().strong().color(egui::Color32::from_gray(145)));
                             ui.horizontal(|ui| {
-                                let path_response = ui.add(egui::TextEdit::singleline(&mut self.file_path).hint_text("Путь к CSV / TSV / JSONL / TXT / HEX").desired_width(460.0));
+                                let path_response = ui.add(egui::TextEdit::singleline(&mut self.file_path).hint_text("Сюда попадёт путь к выбранному файлу…").desired_width(460.0));
                                 if path_response.changed() { self.diagnostic_report.clear(); self.diagnostic_passed = false; }
-                                if ui.button("Обзор…").clicked()
-                                    && let Some(p) = rfd::FileDialog::new().pick_file() {
+                                if ui.button("📂 Обзор…").clicked()
+                                    && let Some(p) = rfd::FileDialog::new()
+                                        .add_filter("Файлы адресов и наборы данных", &["txt", "csv", "tsv", "jsonl", "json", "hex", "gz"])
+                                        .pick_file() {
                                         self.file_path = p.display().to_string();
                                         self.diagnostic_report.clear();
                                         self.diagnostic_passed = false;
@@ -770,7 +792,7 @@ impl eframe::App for SnapshotApp{
                                 ui.add(egui::TextEdit::singleline(&mut self.source_name).hint_text("Автоматически").desired_width(250.0));
                             });
                             ui.add_space(8.0);
-                            ui.label(egui::RichText::new("ШАГ 2 · ОБНАРУЖЕННЫЕ ФАЙЛЫ · D:\\baza").small().strong().color(egui::Color32::from_gray(145)));
+                            ui.label(egui::RichText::new("ШАГ 2 · ИЛИ ВЫБЕРИТЕ ФАЙЛ ИЗ ПАПКИ D:\\baza").small().strong().color(egui::Color32::from_gray(145)));
                             ui.horizontal(|ui| {
                                 if ui.button("Обновить список").clicked() { self.refresh_discovery(); }
                                 ui.label("Найденные файлы не импортируются без подтверждения.");
@@ -791,11 +813,14 @@ impl eframe::App for SnapshotApp{
                             egui::Frame::group(ui.style()).show(ui, |ui| { ui.strong("Диагностика"); ui.label(&self.diagnostic_report); });
                         }
                         ui.add_space(10.0);
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new("ШАГ 3 · ПРОВЕРКА И ДОБАВЛЕНИЕ").small().strong().color(egui::Color32::from_gray(145)));
+                        ui.label("Сначала нажмите «Проверить формат». Если проверка пройдёт, станет доступна кнопка импорта.");
                         ui.horizontal(|ui| {
-                            if ui.add_enabled(ready && !busy && !self.file_path.trim().is_empty(), egui::Button::new("Проверить формат")).clicked() {
+                            if ui.add_enabled(ready && !busy && !self.file_path.trim().is_empty(), egui::Button::new("1. Проверить файл")).clicked() {
                                 self.start_diagnostics();
                             }
-                            if ui.add_enabled(ready && !busy && self.diagnostic_passed, egui::Button::new("Импортировать проверенный файл")).clicked() {
+                            if ui.add_enabled(ready && !busy && self.diagnostic_passed, egui::Button::new("2. Добавить в Snapshot")).clicked() {
                                 self.start_import();
                                 if self.import_rx.is_some() { self.page = Page::Monitoring; }
                             }
