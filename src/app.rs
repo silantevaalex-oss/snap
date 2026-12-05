@@ -36,6 +36,7 @@ fn source_status_color(status: &str) -> egui::Color32 {
 }
 
 type StartupResult = Result<(Database, Vec<DiscoveredFile>), String>;
+type DiscoveryResult = Result<Vec<DiscoveredFile>, String>;
 type ImportResult = Result<(Result<(ImportStats, String), String>, Database), String>;
 type DiagnosticResult = Result<(String, bool, String), String>;
 type MatchPageResult = Result<(u64, Vec<MatchRow>), String>;
@@ -59,6 +60,7 @@ pub struct SnapshotApp{
     match_count:Option<u64>,
     status:String,
     startup_rx:Option<Receiver<StartupResult>>,
+    discovery_rx:Option<Receiver<DiscoveryResult>>,
     import_rx:Option<Receiver<ImportResult>>,
     diagnostic_rx:Option<Receiver<DiagnosticResult>>,
     diagnostic_passed:bool,
@@ -121,7 +123,7 @@ impl SnapshotApp{
         });
         Self{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
-            db:None,sources:vec![],selected_source_id:None,confirm_delete_source:None,discovered_files:vec![],startup_rx:Some(startup_rx),
+            db:None,sources:vec![],selected_source_id:None,confirm_delete_source:None,discovered_files:vec![],startup_rx:Some(startup_rx),discovery_rx:None,
             left_id:String::new(),right_id:String::new(),match_count:None,
             status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,multi_cancel:Arc::new(AtomicBool::new(false)),multi_interrupt:Arc::new(Mutex::new(None)),all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),self_test_rx:None,self_test_status:"Не запускался".into(),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
@@ -132,7 +134,14 @@ impl SnapshotApp{
         }
     }
     fn refresh_discovery(&mut self){
-        self.discovered_files=discover_known_sources(std::path::Path::new("D:\\baza")).unwrap_or_default();
+        if self.discovery_rx.is_some() { return; }
+        let (tx, rx) = bounded(1);
+        self.discovery_rx = Some(rx);
+        thread::spawn(move || {
+            let result = discover_known_sources(std::path::Path::new("D:\\baza"))
+                .map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
     }
     fn refresh_sources(&mut self){
         match self.db.as_ref() {
@@ -459,6 +468,14 @@ impl eframe::App for SnapshotApp{
             }
             Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             None=>{}
+        }
+        let discovery_poll = self.discovery_rx.as_ref().map(|rx| rx.try_recv());
+        match discovery_poll {
+            Some(Ok(Ok(files))) => { self.discovered_files = files; self.discovery_rx = None; }
+            Some(Ok(Err(error))) => { self.discovery_rx = None; self.status = format!("Не удалось обновить список файлов: {error}"); }
+            Some(Err(TryRecvError::Disconnected)) => { self.discovery_rx = None; self.status = "Сканирование папки завершилось аварийно".into(); }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(250)),
+            None => {}
         }
         let diagnostic_poll = self.diagnostic_rx.as_ref().map(|rx| rx.try_recv());
         match diagnostic_poll {
@@ -868,8 +885,8 @@ impl eframe::App for SnapshotApp{
                         ui.label(format!("Хранилище: {}", self.data_dir));
                     }
                     Page::Import => {
-                        ui.heading(egui::RichText::new("Добавить адреса и данные").size(27.0).strong());
-                        ui.label(egui::RichText::new("Здесь указывается файл с адресами, которые Snapshot должен проверить и добавить в локальный индекс.").color(egui::Color32::from_rgb(145, 164, 187)));
+                        ui.heading(egui::RichText::new("Импорт данных").size(30.0).strong());
+                        ui.label(egui::RichText::new("Добавьте файл в локальный индекс Snapshot. Исходный файл останется на диске.").color(egui::Color32::from_rgb(190, 204, 221)));
                         ui.add_space(8.0);
                         egui::Frame::new()
                             .fill(egui::Color32::from_rgb(30, 48, 69))
@@ -878,21 +895,21 @@ impl eframe::App for SnapshotApp{
                             .inner_margin(egui::Margin::symmetric(14, 11))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new("КУДА ДОБАВИТЬ ФАЙЛ").strong().color(egui::Color32::from_rgb(143, 190, 235)));
+                                    ui.label(egui::RichText::new("ВЫБОР ИСТОЧНИКА").size(16.0).strong().color(egui::Color32::from_rgb(160, 202, 244)));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         ui.label(egui::RichText::new("Импорт источника").small().color(egui::Color32::from_rgb(167, 190, 215)));
                                     });
                                 });
                                 ui.add_space(4.0);
-                                ui.label(egui::RichText::new("Нажмите «Обзор…» ниже и выберите файл на компьютере. Если путь уже известен, его можно вставить в поле вручную.").color(egui::Color32::from_rgb(220, 230, 241)));
+                                ui.label(egui::RichText::new("Выберите файл адресов на компьютере или укажите путь вручную.").color(egui::Color32::from_rgb(232, 238, 246)));
                                 ui.add_space(5.0);
-                                ui.label("Поддерживаются: CSV, TSV, JSONL, TXT и HEX; также поддерживаются GZIP-архивы этих форматов.");
-                                ui.label("TXT: любые стандартные Bitcoin-адреса (Legacy, SegWit, Taproot), по одному на строку. Для таблиц используйте CSV/TSV или JSONL с полем address, legacy, legacy_uncompressed, nested_segwit либо native_segwit.");
-                                ui.label(egui::RichText::new("Важно: файл не отправляется в интернет. Он читается локально и сначала проходит проверку формата.").small().color(egui::Color32::from_rgb(155, 204, 177)));
+                                ui.label(egui::RichText::new("Форматы: CSV · TSV · JSONL · TXT · HEX · GZIP").strong().color(egui::Color32::from_rgb(215, 225, 238)));
+                                ui.label("TXT — один Bitcoin-адрес на строку. В таблицах нужны столбцы address, legacy, legacy_uncompressed, nested_segwit или native_segwit.");
+                                ui.label(egui::RichText::new("Локальная обработка · сначала проверка формата · затем импорт").strong().color(egui::Color32::from_rgb(126, 211, 170)));
                             });
                         ui.add_space(10.0);
                         egui::Frame::group(ui.style()).show(ui, |ui| {
-                            ui.label(egui::RichText::new("ШАГ 1 · ВЫБЕРИТЕ ФАЙЛ С АДРЕСАМИ").small().strong().color(egui::Color32::from_gray(145)));
+                            ui.label(egui::RichText::new("1. ФАЙЛ ДЛЯ ИМПОРТА").size(15.0).strong().color(egui::Color32::from_rgb(170, 197, 226)));
                             ui.horizontal(|ui| {
                                 let path_width = (ui.available_width() - 112.0).max(180.0);
                                 let path_response = ui.add(egui::TextEdit::singleline(&mut self.file_path).hint_text("Сюда попадёт путь к выбранному файлу…").desired_width(path_width));
@@ -937,7 +954,11 @@ impl eframe::App for SnapshotApp{
                                                     format!("{size} байт")
                                                 };
                                                 ui.label(egui::RichText::new(file_name).strong().color(egui::Color32::from_rgb(230, 238, 248)));
-                                                ui.label(egui::RichText::new(format!("Размер: {size_label} · Полный путь: {}", selected_path.display())).small().color(egui::Color32::from_gray(155)));
+                                                ui.label(egui::RichText::new(format!("Размер: {size_label}")).color(egui::Color32::from_rgb(196, 209, 226)));
+                                                ui.label(egui::RichText::new(selected_path.display().to_string()).small().color(egui::Color32::from_rgb(165, 181, 201)));
+                                                if size >= 1024 * 1024 * 1024 {
+                                                    ui.label(egui::RichText::new("Большой файл: подготовка и импорт могут занять продолжительное время. Интерфейс должен оставаться доступным; прогресс отображается в Мониторинге.").color(egui::Color32::from_rgb(245, 194, 110)));
+                                                }
                                             }
                                             _ => {
                                                 ui.label(egui::RichText::new("Файл по этому пути не найден. Проверьте путь или выберите файл через «Обзор…».").color(egui::Color32::from_rgb(225, 153, 135)));
@@ -950,18 +971,20 @@ impl eframe::App for SnapshotApp{
                                 ui.add(egui::TextEdit::singleline(&mut self.source_name).hint_text("Автоматически").desired_width(250.0));
                             });
                             ui.add_space(8.0);
-                            ui.label(egui::RichText::new("ШАГ 2 · ИЛИ ВЫБЕРИТЕ ФАЙЛ ИЗ ПАПКИ D:\\baza").small().strong().color(egui::Color32::from_gray(145)));
+                            ui.label(egui::RichText::new("2. ОБНАРУЖЕННЫЕ ФАЙЛЫ · D:\\baza").size(15.0).strong().color(egui::Color32::from_rgb(170, 197, 226)));
                             ui.horizontal(|ui| {
-                                if ui.button("Обновить список").clicked() { self.refresh_discovery(); }
-                                ui.label("Найденные файлы не импортируются без подтверждения.");
+                                if ui.button("↻ Обновить список").clicked() { self.refresh_discovery(); }
+                                if self.discovery_rx.is_some() { ui.spinner(); ui.label("Сканирование папки…"); }
+                                else { ui.label("Выберите файл — автоматического импорта нет."); }
                             });
                             for file in self.discovered_files.clone() {
                                 ui.horizontal(|ui| {
                                     ui.label("▤");
                                     ui.vertical(|ui| {
-                                        ui.label(format!("{} · {} байт", file.name, file.size_bytes));
-                                        ui.label(egui::RichText::new(&file.note).small().color(egui::Color32::from_gray(145)));
-                                    });
+                                        let size = file.size_bytes as f64;
+                                        let size_label = if size >= 1_073_741_824.0 { format!("{:.2} ГБ", size / 1_073_741_824.0) } else if size >= 1_048_576.0 { format!("{:.1} МБ", size / 1_048_576.0) } else { format!("{:.0} КБ", size / 1024.0) };
+                                        ui.label(egui::RichText::new(format!("{} · {}", file.name, size_label)).strong().color(egui::Color32::from_rgb(225, 233, 244)));
+                                        ui.label(egui::RichText::new(&file.note).color(egui::Color32::from_rgb(176, 190, 208)));
                                     if ui.small_button("Выбрать").clicked() { self.file_path = file.path.display().to_string(); self.diagnostic_report.clear(); self.diagnostic_passed = false; }
                                 });
                             }
@@ -972,8 +995,8 @@ impl eframe::App for SnapshotApp{
                         }
                         ui.add_space(10.0);
                         ui.add_space(6.0);
-                        ui.label(egui::RichText::new("ШАГ 3 · ПРОВЕРКА И ДОБАВЛЕНИЕ").small().strong().color(egui::Color32::from_gray(145)));
-                        ui.label("Сначала нажмите «Проверить формат». Если проверка пройдёт, станет доступна кнопка импорта.");
+                        ui.label(egui::RichText::new("3. ПРОВЕРКА И ЗАПУСК").size(15.0).strong().color(egui::Color32::from_rgb(170, 197, 226)));
+                        ui.label(egui::RichText::new("Проверка анализирует структуру и образец файла. Полный импорт запускается отдельно.").color(egui::Color32::from_rgb(205, 216, 230)));
                         ui.horizontal(|ui| {
                             if ui.add_enabled(ready && !busy && !self.file_path.trim().is_empty(), egui::Button::new("1. Проверить файл")).clicked() {
                                 self.start_diagnostics();
