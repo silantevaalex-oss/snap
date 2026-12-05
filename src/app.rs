@@ -633,21 +633,49 @@ impl eframe::App for SnapshotApp{
         let records: i64 = self.sources.iter().map(|s| s.record_count).sum();
         let ready = self.db.is_some();
         egui::Panel::top("top").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading(egui::RichText::new("SNAPSHOT").size(21.0).strong());
-                ui.label(egui::RichText::new("DATA WORKSPACE").small().color(egui::Color32::from_gray(145)));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let color = if busy { egui::Color32::from_rgb(245, 190, 75) } else if ready { egui::Color32::from_rgb(80, 190, 135) } else { egui::Color32::from_gray(145) };
-                    ui.label(egui::RichText::new(&self.status).color(color).small());
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgb(20, 29, 42))
+                .inner_margin(egui::Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.heading(egui::RichText::new("SNAPSHOT").size(22.0).strong().color(egui::Color32::from_rgb(232, 240, 250)));
+                        ui.label(egui::RichText::new("DATA WORKSPACE  /  2.0").small().color(egui::Color32::from_rgb(125, 151, 180)));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (label, color) = if busy {
+                                ("● ВЫПОЛНЯЕТСЯ", egui::Color32::from_rgb(238, 183, 83))
+                            } else if ready {
+                                ("● БАЗА ГОТОВА", egui::Color32::from_rgb(91, 196, 145))
+                            } else {
+                                ("○ ПОДКЛЮЧЕНИЕ", egui::Color32::from_gray(155))
+                            };
+                            egui::Frame::new()
+                                .fill(egui::Color32::from_rgb(31, 43, 58))
+                                .corner_radius(egui::CornerRadius::same(7))
+                                .inner_margin(egui::Margin::symmetric(9, 5))
+                                .show(ui, |ui| {
+                                    ui.label(egui::RichText::new(label).small().strong().color(color));
+                                });
+                        });
+                    });
+                    ui.add_space(3.0);
+                    ui.label(egui::RichText::new(&self.status).small().color(egui::Color32::from_rgb(160, 177, 197)));
                 });
-            });
         });
-        egui::Panel::left("navigation").resizable(false).default_size(180.0).show(ui, |ui| {
-            ui.add_space(12.0);
-            ui.label(egui::RichText::new("WORKSPACE").small().color(egui::Color32::from_gray(145)));
-            ui.add_space(8.0);
+        egui::Panel::left("navigation").resizable(false).default_size(196.0).show(ui, |ui| {
+            ui.add_space(14.0);
+            ui.label(egui::RichText::new("РАБОЧЕЕ ПРОСТРАНСТВО").small().strong().color(egui::Color32::from_rgb(119, 145, 174)));
+            ui.add_space(10.0);
             for (page, label) in Page::all() {
-                if ui.selectable_label(self.page == page, format!("   {label}")).clicked() { self.page = page; }
+                let active = self.page == page;
+                let fill = if active { egui::Color32::from_rgb(35, 67, 103) } else { egui::Color32::TRANSPARENT };
+                let stroke = if active { egui::Stroke::new(1.0, egui::Color32::from_rgb(62, 117, 174)) } else { egui::Stroke::NONE };
+                let button = egui::Button::new(
+                    egui::RichText::new(format!("  {label}"))
+                        .color(if active { egui::Color32::from_rgb(226, 239, 252) } else { egui::Color32::from_rgb(184, 195, 208) })
+                        .strong()
+                ).fill(fill).stroke(stroke).min_size(egui::vec2(ui.available_width(), 38.0));
+                if ui.add(button).clicked() { self.page = page; }
+                ui.add_space(3.0);
             }
             ui.add_space(20.0);
             ui.separator();
@@ -669,8 +697,8 @@ impl eframe::App for SnapshotApp{
                     .unwrap_or_else(|| "Источник не выбран".into());
                 match self.page {
                     Page::Overview => {
-                        ui.heading("Рабочая панель");
-                        ui.label("Импортируйте наборы, находите точные пересечения и экспортируйте результат.");
+                        ui.heading(egui::RichText::new("Обзор").size(27.0).strong());
+                        ui.label(egui::RichText::new("Состояние локального хранилища и быстрый доступ к основным операциям.").color(egui::Color32::from_rgb(145, 164, 187)));
                         ui.add_space(12.0);
                         ui.columns(3, |cols| {
                             let metrics = [
@@ -679,11 +707,16 @@ impl eframe::App for SnapshotApp{
                                 ("СОВПАДЕНИЯ", self.match_count.map(|n| n.to_string()).unwrap_or_else(|| "—".into()))
                             ];
                             for (i, col) in cols.iter_mut().enumerate() {
-                                egui::Frame::group(col.style()).show(col, |ui| {
-                                    ui.set_min_height(76.0);
-                                    ui.label(egui::RichText::new(metrics[i].0).small().color(egui::Color32::from_gray(145)));
-                                    ui.heading(egui::RichText::new(&metrics[i].1).size(26.0));
-                                });
+                                egui::Frame::new()
+                                    .fill(egui::Color32::from_rgb(26, 37, 52))
+                                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(48, 64, 84)))
+                                    .corner_radius(egui::CornerRadius::same(9))
+                                    .inner_margin(egui::Margin::symmetric(13, 11))
+                                    .show(col, |ui| {
+                                        ui.set_min_height(78.0);
+                                        ui.label(egui::RichText::new(metrics[i].0).small().strong().color(egui::Color32::from_rgb(139, 160, 184)));
+                                        ui.heading(egui::RichText::new(&metrics[i].1).size(27.0).color(egui::Color32::from_rgb(232, 240, 250)));
+                                    });
                             }
                         });
                         ui.add_space(10.0);
@@ -770,7 +803,24 @@ impl eframe::App for SnapshotApp{
                         });
                     }
                     Page::Matching => {
-                        ui.heading("Сопоставление данных");
+                        ui.heading(egui::RichText::new("Сопоставление").size(27.0).strong());
+                        ui.label(egui::RichText::new("Точные пересечения между локальными наборами данных").color(egui::Color32::from_rgb(145, 164, 187)));
+                        if busy {
+                            egui::Frame::new()
+                                .fill(egui::Color32::from_rgb(39, 48, 61))
+                                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(93, 112, 137)))
+                                .corner_radius(egui::CornerRadius::same(8))
+                                .inner_margin(egui::Margin::symmetric(12, 9))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spinner();
+                                        ui.vertical(|ui| {
+                                            ui.label(egui::RichText::new("Операция выполняется").strong().color(egui::Color32::from_rgb(239, 194, 111)));
+                                            ui.label(egui::RichText::new(&self.status).small().color(egui::Color32::from_rgb(190, 202, 217)));
+                                        });
+                                    });
+                                });
+                        }
                         ui.label(egui::RichText::new("Проверка наборов по точному совпадению значений в локальной базе SQLite").color(egui::Color32::from_gray(155)));
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.horizontal(|ui| {
