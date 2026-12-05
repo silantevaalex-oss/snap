@@ -795,6 +795,9 @@ impl eframe::App for SnapshotApp{
                                                     ui.label(format!("Записей: {}", source.record_count));
                                                     ui.label(egui::RichText::new(source_status_label(&source.status)).strong().color(source_status_color(&source.status)));
                                                 });
+                                                ui.label(egui::RichText::new("Путь к исходному файлу").small().color(egui::Color32::from_gray(145)));
+                                                ui.add(egui::Label::new(egui::RichText::new(&source.path).monospace().small()).wrap());
+                                                ui.label(egui::RichText::new(format!("Добавлен: {}", source.created_at)).small().color(egui::Color32::from_gray(145)));
                                                 ui.label(egui::RichText::new("Удаление убирает записи этого источника из индекса Snapshot. Исходный файл на диске не удаляется.").small().color(egui::Color32::from_gray(165)));
                                                 let can_delete = !busy && source.status != "running";
                                                 if self.confirm_delete_source == Some(source.id) {
