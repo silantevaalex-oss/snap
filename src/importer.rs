@@ -564,7 +564,9 @@ mod bounded_reader_tests {
         std::fs::write(&input, format!("{first}\n{second}\n")).unwrap();
         let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
 
-        let fingerprint = fingerprint_file(&input).unwrap();
+        let progress = Arc::new(Mutex::new(ImportStats::default()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let fingerprint = fingerprint_file(&input, &progress, &cancel).unwrap();
         let path = std::fs::canonicalize(&input).unwrap().display().to_string();
         let source_id = db.create_source_fingerprinted("resume fixture", &path, Some(&fingerprint)).unwrap();
         db.add_one_for_test(source_id, first, 1).unwrap();
