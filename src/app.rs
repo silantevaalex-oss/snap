@@ -195,10 +195,30 @@ impl SnapshotApp{
             let result = (|| -> anyhow::Result<(u64, Vec<MultiMatchRow>)> {
                 let db = Database::open(&path)?;
                 for id in &ids { if !db.source_exists(*id)? { anyhow::bail!("источник #{id} не существует"); } }
+                let details = format!("sources={}", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","));
+                let operation_id = db.start_operation("multi-source matching", &details)?;
+                let started = Instant::now();
                 let handle = db.conn.get_interrupt_handle();
                 if let Ok(mut slot) = interrupt.lock() { *slot = Some(handle); }
-                if cancel.load(Ordering::Relaxed) { anyhow::bail!("multi-source matching cancelled by user"); }
-                crate::multi_matching::page_multi_matches(&db.conn, &ids, &query, descending, 100, offset)
+                let result = if cancel.load(Ordering::Relaxed) {
+                    Err(anyhow::anyhow!("multi-source matching cancelled by user"))
+                } else {
+                    crate::multi_matching::page_multi_matches(&db.conn, &ids, &query, descending, 100, offset)
+                };
+                if let Ok(mut slot) = interrupt.lock() { *slot = None; }
+                let elapsed = started.elapsed().as_secs_f64();
+                match &result {
+                    Ok((count, _)) => {
+                        let _ = db.finish_operation(operation_id, "completed", Some(*count), None);
+                        let _ = elapsed;
+                    }
+                    Err(error) => {
+                        let cancelled = cancel.load(Ordering::Relaxed) || error.to_string().to_ascii_lowercase().contains("interrupt") || error.to_string().contains("cancelled");
+                        let status = if cancelled { "cancelled" } else { "failed" };
+                        let _ = db.finish_operation(operation_id, status, None, Some(&error.to_string()));
+                    }
+                }
+                result
             })().map_err(|error| error.to_string());
             if let Ok(mut slot) = interrupt.lock() { *slot = None; }
             let _ = tx.send(result);
@@ -929,10 +949,22 @@ impl eframe::App for SnapshotApp{
                                     let result=(||->anyhow::Result<Vec<(i64,i64,u64)>>{
                                         let db=Database::open(&path)?;
                                         for id in &ids { if !db.source_exists(*id)? { anyhow::bail!("источник #{id} не существует"); } }
-                                        drop(db);
-                                        crate::multi_matching::count_all_pairs_parallel_controlled(&path,&ids,4,&cancel,|done,total|{
+                                        let details = format!("sources={}", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","));
+                                        let operation_id = db.start_operation("all-pairs comparison", &details)?;
+                                        let started = Instant::now();
+                                        let comparison = crate::multi_matching::count_all_pairs_parallel_controlled(&path,&ids,4,&cancel,|done,total|{
                                             if let Ok(mut state)=progress.lock(){*state=(done,total);}
-                                        })
+                                        });
+                                        let elapsed = started.elapsed().as_secs_f64();
+                                        match &comparison {
+                                            Ok(rows) => { let _ = db.finish_operation(operation_id,"completed",Some(rows.len() as u64),None); }
+                                            Err(error) => {
+                                                let cancelled = cancel.load(Ordering::Relaxed) || error.to_string().contains("cancelled");
+                                                let _ = db.finish_operation(operation_id,if cancelled {"cancelled"} else {"failed"},None,Some(&error.to_string()));
+                                            }
+                                        }
+                                        let _ = elapsed;
+                                        comparison
                                     })().map_err(|e|e.to_string());
                                     let _=tx.send(result);
                                 });
@@ -1157,16 +1189,27 @@ impl eframe::App for SnapshotApp{
                         ui.label(&self.status);
                     }
                     Page::Journal => {
+                        ui.heading("Журнал операций");
+                        ui.label(egui::RichText::new("История сопоставлений сохраняется в локальной базе и доступна после перезапуска приложения.").color(egui::Color32::from_gray(150)));
                         ui.horizontal(|ui| {
-                            ui.heading("Журнал ошибок");
-                            if ui.button("Обновить").clicked() {
-                                self.journal_entries = self.db.as_ref().and_then(|d| d.recent_errors(500).ok()).unwrap_or_default()
-                                    .into_iter().map(|(source,no,message)| format!("{source} · запись {no} · {message}")).collect();
+                            if ui.button("Обновить историю").clicked() {
+                                self.journal_entries = self.db.as_ref().and_then(|db| db.recent_operations(200).ok()).unwrap_or_default();
+                            }
+                            if ui.button("Показать ошибки импорта").clicked() {
+                                self.journal_entries = self.db.as_ref().and_then(|db| db.recent_errors(500).ok()).unwrap_or_default()
+                                    .into_iter().map(|(source,no,message)| format!("Источник {source} · запись {no} · {message}")).collect();
                             }
                         });
                         egui::Frame::group(ui.style()).show(ui, |ui| {
-                            if self.journal_entries.is_empty() { ui.label("Нет загруженных записей журнала."); }
-                            else { for entry in &self.journal_entries { ui.label(entry); } }
+                            if self.journal_entries.is_empty() { ui.label("История пока пуста. Завершённые и отменённые операции появятся здесь."); }
+                            else {
+                                egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
+                                    for entry in &self.journal_entries {
+                                        ui.label(entry);
+                                        ui.separator();
+                                    }
+                                });
+                            }
                         });
                     }
                     Page::Settings => {
