@@ -985,6 +985,7 @@ impl eframe::App for SnapshotApp{
                                         let size_label = if size >= 1_073_741_824.0 { format!("{:.2} ГБ", size / 1_073_741_824.0) } else if size >= 1_048_576.0 { format!("{:.1} МБ", size / 1_048_576.0) } else { format!("{:.0} КБ", size / 1024.0) };
                                         ui.label(egui::RichText::new(format!("{} · {}", file.name, size_label)).strong().color(egui::Color32::from_rgb(225, 233, 244)));
                                         ui.label(egui::RichText::new(&file.note).color(egui::Color32::from_rgb(176, 190, 208)));
+                                    });
                                     if ui.small_button("Выбрать").clicked() { self.file_path = file.path.display().to_string(); self.diagnostic_report.clear(); self.diagnostic_passed = false; }
                                 });
                             }
