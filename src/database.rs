@@ -391,7 +391,7 @@ mod tests {
     #[test]
     fn operation_journal_persists_start_and_completion() {
         let dir = tempfile::tempdir().unwrap();
-        let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+        let db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
         let id = db.start_operation("multi-source", "sources=1,2,3").unwrap();
         db.finish_operation(id, "completed", Some(42), None).unwrap();
         let entries = db.recent_operations(10).unwrap();
