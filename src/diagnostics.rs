@@ -139,17 +139,17 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
         result.confidence = "Недостаточно данных".into();
         result.notes.push("Парсер BLF не реализован; импорт заблокирован".into());
     } else if lower.ends_with(".txt") {
-        result.detected_format = "TXT / Base58Check P2PKH-кандидат".into();
+        result.detected_format = "TXT / Bitcoin address-кандидат".into();
         for (index,line) in text.lines().take(200).enumerate() {
             let value = line.trim();
             let value = if index == 0 { value.strip_prefix('\u{feff}').unwrap_or(value) } else { value };
             if value.is_empty() { continue; }
             result.sample_rows += 1;
-            if crate::normalize::normalize_p2pkh(value).is_some() { result.valid_address_samples += 1; }
+            if crate::normalize::normalize_address(value).is_some() { result.valid_address_samples += 1; }
             else { result.invalid_samples += 1; }
         }
         result.confidence = if result.sample_rows > 0 && result.invalid_samples == 0 { "Высокая".into() } else if result.valid_address_samples > 0 { "Средняя".into() } else { "Низкая".into() };
-        result.notes.push("В TXT принимаются только адреса P2PKH с корректной Base58Check и version byte".into());
+        result.notes.push("В TXT принимаются стандартные Bitcoin-адреса с корректной Base58Check или SegWit checksum".into());
     } else {
         result.notes.push("Формат не входит в безопасный список поддерживаемых типов".into());
     }
@@ -204,6 +204,16 @@ mod tests {
         let report = inspect_file(&path).unwrap();
         assert!(report.detected_format.starts_with("TXT"));
         assert_eq!(report.valid_address_samples, 0);
+    }
+
+    #[test]
+    fn txt_accepts_segwit_addresses() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("segwit.txt");
+        std::fs::write(&path, "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4\\n").unwrap();
+        let report = inspect_file(&path).unwrap();
+        assert_eq!(report.valid_address_samples, 1);
+        assert_eq!(report.invalid_samples, 0);
     }
 
     #[test]
