@@ -49,6 +49,7 @@ type WarmResult = Result<u64, String>;
 type TextResult = Result<String, String>;
 type JournalResult = Result<JournalData, String>;
 type DiskSpaceResult = Result<u64, String>;
+type ResourceSaveResult = Result<(), String>;
 enum JournalData { Operations(Vec<OperationEntry>), Errors(Vec<ImportErrorEntry>) }
 
 pub struct SnapshotApp{
@@ -108,6 +109,7 @@ pub struct SnapshotApp{
     journal_rx:Option<Receiver<JournalResult>>,
     disk_space_rx:Option<Receiver<DiskSpaceResult>>,
     disk_space_bytes:Option<u64>,
+    resource_save_rx:Option<Receiver<ResourceSaveResult>>,
     journal_entries:Vec<OperationEntry>,
     journal_errors:Vec<ImportErrorEntry>,
     journal_show_errors:bool,
@@ -140,7 +142,7 @@ impl SnapshotApp{
             status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,multi_cancel:Arc::new(AtomicBool::new(false)),multi_interrupt:Arc::new(Mutex::new(None)),all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),self_test_rx:None,self_test_status:"Не запускался".into(),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
-            diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_rx:None,disk_space_rx:None,disk_space_bytes:None,journal_entries:vec![],journal_errors:vec![],journal_show_errors:false,
+            diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_rx:None,disk_space_rx:None,disk_space_bytes:None,resource_save_rx:None,journal_entries:vec![],journal_errors:vec![],journal_show_errors:false,
             import_cancel:Arc::new(AtomicBool::new(false)),import_started:None,
             resource_settings,resource_settings_status:"Параметры по умолчанию".into()
         }
@@ -200,7 +202,7 @@ impl SnapshotApp{
         });
     }
     fn change_data_dir(&mut self, path: PathBuf) {
-        if self.data_dir_switch_rx.is_some() || self.disk_space_rx.is_some() || self.source_refresh_rx.is_some() || self.delete_source_rx.is_some() || self.journal_rx.is_some() || self.self_test_rx.is_some() || self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() || self.discovery_rx.is_some() {
+        if self.data_dir_switch_rx.is_some() || self.resource_save_rx.is_some() || self.disk_space_rx.is_some() || self.source_refresh_rx.is_some() || self.delete_source_rx.is_some() || self.journal_rx.is_some() || self.self_test_rx.is_some() || self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() || self.discovery_rx.is_some() {
             self.status = "Нельзя менять каталог во время активной операции".into();
             return;
         }
@@ -572,6 +574,14 @@ impl eframe::App for SnapshotApp{
             Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             None => {}
         }
+        let resource_save_poll = self.resource_save_rx.as_ref().map(|rx| rx.try_recv());
+        match resource_save_poll {
+            Some(Ok(Ok(()))) => { self.resource_save_rx = None; self.resource_settings_status = "Ограничения сохранены".into(); }
+            Some(Ok(Err(error))) => { self.resource_save_rx = None; self.resource_settings_status = format!("Ошибка сохранения: {error}"); }
+            Some(Err(TryRecvError::Disconnected)) => { self.resource_save_rx = None; self.resource_settings_status = "Не удалось сохранить параметры: поток завершился аварийно".into(); }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None => {}
+        }
         let disk_space_poll = self.disk_space_rx.as_ref().map(|rx| rx.try_recv());
         match disk_space_poll {
             Some(Ok(Ok(bytes))) => { self.disk_space_bytes = Some(bytes); self.disk_space_rx = None; }
@@ -807,7 +817,7 @@ impl eframe::App for SnapshotApp{
             }
             None => {}
         }
-        let busy = self.data_dir_switch_rx.is_some() || self.source_refresh_rx.is_some() || self.delete_source_rx.is_some() || self.journal_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some() || self.discovery_rx.is_some();
+        let busy = self.resource_save_rx.is_some() || self.data_dir_switch_rx.is_some() || self.source_refresh_rx.is_some() || self.delete_source_rx.is_some() || self.journal_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some() || self.discovery_rx.is_some();
         let records: i64 = self.sources.iter().map(|s| s.record_count).sum();
         let ready = self.db.is_some();
         egui::Panel::top("top").show(ui, |ui| {
@@ -1814,11 +1824,21 @@ impl eframe::App for SnapshotApp{
                             ui.add(egui::Slider::new(&mut self.resource_settings.queue_batches,1..=4).text("Пакетов в очереди"));
                             ui.add(egui::Slider::new(&mut self.resource_settings.memory_limit_mib,32..=256).step_by(16.0).text("Целевой бюджет RAM, MiB"));
                             ui.add(egui::Slider::new(&mut self.resource_settings.disk_reserve_mib,256..=8192).step_by(256.0).text("Резерв диска, MiB"));
-                            if ui.add_enabled(!busy,egui::Button::new("Сохранить ограничения")).clicked() {
+                            if ui.add_enabled(!busy && self.resource_save_rx.is_none(),egui::Button::new("Сохранить ограничения")).clicked() {
                                 self.resource_settings.clamp();
                                 let path=PathBuf::from(&self.data_dir).join("snapshot.resources.json");
-                                let result=serde_json::to_vec_pretty(&self.resource_settings).map_err(std::io::Error::other).and_then(|json|std::fs::write(path,json));
-                                self.resource_settings_status=match result { Ok(())=>"Ограничения сохранены".into(), Err(error)=>format!("Ошибка сохранения: {error}") };
+                                match serde_json::to_vec_pretty(&self.resource_settings) {
+                                    Ok(json) => {
+                                        let (tx,rx)=bounded(1);
+                                        self.resource_save_rx=Some(rx);
+                                        self.resource_settings_status="Сохраняем параметры…".into();
+                                        thread::spawn(move || {
+                                            let result=std::fs::write(path,json).map_err(|error|error.to_string());
+                                            let _=tx.send(result);
+                                        });
+                                    }
+                                    Err(error) => self.resource_settings_status=format!("Ошибка подготовки настроек: {error}"),
+                                }
                             }
                             ui.label(&self.resource_settings_status);
                         });
