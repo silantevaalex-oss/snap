@@ -830,6 +830,7 @@ impl eframe::App for SnapshotApp{
                     Page::Matching => {
                         ui.heading(egui::RichText::new("Сопоставление").size(27.0).strong());
                         ui.label(egui::RichText::new("Точные пересечения между локальными наборами данных").color(egui::Color32::from_rgb(145, 164, 187)));
+                        ui.label(egui::RichText::new("Важно: здесь сравниваются уже добавленные источники. Чтобы загрузить свой файл адресов, откройте «Импорт», выберите файл, проверьте его и нажмите «Добавить в Snapshot».").color(egui::Color32::from_rgb(190, 204, 221)));
                         if busy {
                             egui::Frame::new()
                                 .fill(egui::Color32::from_rgb(39, 48, 61))
