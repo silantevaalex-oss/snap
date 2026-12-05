@@ -20,18 +20,23 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 860.0])
-            .with_min_inner_size([1024.0, 700.0]),
+            .with_inner_size([1440.0, 920.0])
+            .with_min_inner_size([1180.0, 760.0]),
         ..Default::default()
     };
     eframe::run_native(
         "Snapshot",
         options,
         Box::new(|cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::dark());
             let mut style = (*cc.egui_ctx.style_of(egui::Theme::Dark)).clone();
-            style.spacing.item_spacing = egui::vec2(11.0, 9.0);
-            style.spacing.button_padding = egui::vec2(13.0, 9.0);
+            style.spacing.item_spacing = egui::vec2(14.0, 12.0);
+            style.spacing.button_padding = egui::vec2(16.0, 11.0);
+            style.spacing.interact_size = egui::vec2(44.0, 36.0);
+            style.spacing.indent = 22.0;
+            style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(16.0));
+            style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(15.5));
+            style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(13.5));
+            style.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(25.0));
             style.spacing.window_margin = egui::Margin::same(14);
             style.visuals.panel_fill = egui::Color32::from_rgb(16, 23, 34);
             style.visuals.window_fill = egui::Color32::from_rgb(23, 32, 46);
@@ -43,7 +48,9 @@ fn main() -> eframe::Result<()> {
             style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(57, 73, 94));
             style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(45, 70, 98);
             style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(42, 91, 145);
-            cc.egui_ctx.set_style_of(egui::Theme::Dark, style);
+            cc.egui_ctx.set_visuals(style.visuals.clone());
+            cc.egui_ctx.set_style(style);
+            cc.egui_ctx.set_pixels_per_point(1.08);
             Ok(Box::new(app::SnapshotApp::new(cc)))
         }),
     )
