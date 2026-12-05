@@ -355,6 +355,32 @@ mod tests {
     use crate::database::Database;
 
     #[test]
+    fn multi_match_grouping_uses_an_existing_record_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("multi-query-plan.sqlite")).unwrap();
+        let mut stmt = db.conn.prepare(
+            "EXPLAIN QUERY PLAN
+             SELECT value FROM records
+             WHERE source_id IN (?1, ?2)
+             GROUP BY value HAVING COUNT(DISTINCT source_id) >= 2
+             ORDER BY value LIMIT 100"
+        ).unwrap();
+        let plan = stmt.query_map([1_i64, 2_i64], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join(" | ");
+        assert!(
+            plan.contains("INDEX"),
+            "multi-source grouping should use an index, actual query plan: {plan}"
+        );
+        assert!(
+            !plan.contains("SCAN records"),
+            "multi-source grouping must not full-scan records: {plan}"
+        );
+    }
+
+    #[test]
     fn multi_source_groups_unique_values_and_preserves_every_source_hit() {
         let dir = tempfile::tempdir().unwrap();
         let mut db = Database::open(&dir.path().join("multi.sqlite")).unwrap();

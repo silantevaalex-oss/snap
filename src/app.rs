@@ -1699,6 +1699,18 @@ impl eframe::App for SnapshotApp{
                         } else {
                             "рассчитывается…".to_string()
                         };
+                        let elapsed_label = if elapsed >= 3600.0 {
+                            format!("{:.0} ч {:.0} мин", (elapsed / 3600.0).floor(), ((elapsed % 3600.0) / 60.0).floor())
+                        } else if elapsed >= 60.0 {
+                            format!("{:.0} мин {:.0} с", (elapsed / 60.0).floor(), elapsed % 60.0)
+                        } else {
+                            format!("{elapsed:.0} с")
+                        };
+                        let total_bytes_label = if stats.bytes_total > 0 {
+                            format!("{:.1} MiB", stats.bytes_total as f64 / 1048576.0)
+                        } else {
+                            "не определён".into()
+                        };
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             if !self.file_path.trim().is_empty() {
                                 let selected = PathBuf::from(self.file_path.trim());
@@ -1709,9 +1721,17 @@ impl eframe::App for SnapshotApp{
                                 if self.import_rx.is_some() && ui.button("Отменить импорт").clicked() { self.import_cancel.store(true,Ordering::Relaxed); }
                             });
                             ui.add(egui::ProgressBar::new(progress).show_percentage());
-                            ui.label(egui::RichText::new(format!(
-                                "Осталось: {eta} · обработка: {records_per_second:.0} строк/с"
-                            )).small().color(egui::Color32::from_gray(165)));
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(egui::RichText::new(format!(
+                                    "Прочитано {:.1} / {} MiB", stats.bytes_read as f64 / 1048576.0, total_bytes_label
+                                )).small().color(egui::Color32::from_gray(165)));
+                                ui.separator();
+                                ui.label(egui::RichText::new(format!("Прошло: {elapsed_label}")).small().color(egui::Color32::from_gray(165)));
+                                ui.separator();
+                                ui.label(egui::RichText::new(format!("Осталось: {eta}")).small().color(egui::Color32::from_gray(165)));
+                                ui.separator();
+                                ui.label(egui::RichText::new(format!("{records_per_second:.0} строк/с")).small().color(egui::Color32::from_gray(165)));
+                            });
                             ui.columns(4, |cols| {
                                 let values = [("ПРОЧИТАНО",format!("{:.1} MiB",stats.bytes_read as f64/1048576.0)),
                                     ("СКОРОСТЬ",format!("{speed:.2} MiB/s")),("СТРОК",stats.records_read.to_string()),
