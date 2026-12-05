@@ -88,3 +88,11 @@ Do not label this build production-ready until all incomplete blocking requireme
 - Added immediate SQLite query interruption for the multi-source page/count operation using rusqlite InterruptHandle; cancellation is surfaced as a stopped operation rather than a generic SQL error.
 - Added visible progress denominator for all-pairs comparison before workers begin.
 - Verification for commit 1774958466b4ec6c3716b64f95599fdc96758732 is pending Windows CI. Do not treat this patch as a verified release until formatting, tests, Clippy, release build, and the executable self-test all pass.
+
+## Persistent matching operation journal
+- Added a SQLite-backed `operation_journal` table, created idempotently for both new and existing databases.
+- Multi-source result-page matching and all-pairs comparisons record start time, finish time, status (completed/cancelled/failed), selected source IDs, result count, and error details.
+- Journal timestamps use millisecond precision; elapsed duration is calculated from persisted timestamps.
+- The Journal page now displays persistent operation history and retains a separate action to view import errors.
+- Added a database unit test covering operation creation, completion, result count, and details persistence.
+- Current patch head: `7dda3b2e326fa0fad198165c64165b24e899e68e`. Windows CI is the verification gate; not a release until it passes.
