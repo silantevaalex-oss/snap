@@ -273,12 +273,14 @@ impl Database {
     }
 
     pub fn sources(&self) -> Result<Vec<SourceInfo>> {
-        let mut stmt = self.conn.prepare("SELECT id,name,record_count,status FROM sources ORDER BY id DESC")?;
+        let mut stmt = self.conn.prepare("SELECT id,name,path,created_at,record_count,status FROM sources ORDER BY id DESC")?;
         let rows = stmt.query_map([], |r| Ok(SourceInfo {
             id: r.get(0)?,
             name: r.get(1)?,
-            record_count: r.get(2)?,
-            status: r.get(3)?,
+            path: r.get(2)?,
+            created_at: r.get(3)?,
+            record_count: r.get(4)?,
+            status: r.get(5)?,
         }))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
@@ -441,6 +443,17 @@ mod tests {
         let error = db.delete_source(running).unwrap_err();
         assert!(error.to_string().contains("во время импорта"));
         assert!(db.source_exists(running).unwrap());
+    }
+
+    #[test]
+    fn source_listing_includes_original_path_and_registration_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+        let source_path = "D:\\datasets\\addresses.csv";
+        db.create_source("path fixture", source_path).unwrap();
+        let source = db.sources().unwrap().remove(0);
+        assert_eq!(source.path, source_path);
+        assert!(!source.created_at.is_empty());
     }
 
     #[test]
