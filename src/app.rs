@@ -45,6 +45,8 @@ pub struct SnapshotApp{
     all_pairs_result:Option<Vec<(i64,i64,u64)>>,
     all_pairs_cancel:Arc<AtomicBool>,
     all_pairs_progress:Arc<Mutex<(usize,usize)>>,
+    self_test_rx:Option<Receiver<TextResult>>,
+    self_test_status:String,
     warm_rx:Option<Receiver<WarmResult>>,
     warm_cancel:Arc<AtomicBool>,
     warm_progress:Arc<Mutex<(u64,u64)>>,
@@ -94,7 +96,7 @@ impl SnapshotApp{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
             db:None,sources:vec![],discovered_files:vec![],startup_rx:Some(startup_rx),
             left_id:String::new(),right_id:String::new(),match_count:None,
-            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
+            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),self_test_rx:None,self_test_status:"Не запускался".into(),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
             diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_entries:vec![],
@@ -241,6 +243,23 @@ impl SnapshotApp{
             let _=tx.send(result);
         });
     }
+    fn start_matching_self_test(&mut self) {
+        if self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some() {
+            self.status = "Дождитесь завершения текущей операции".into();
+            return;
+        }
+        let (tx, rx) = bounded(1);
+        self.self_test_rx = Some(rx);
+        self.self_test_status = "Выполняется проверка…".into();
+        self.status = "Самопроверка механизма сопоставления выполняется в отдельной временной базе…".into();
+        thread::spawn(move || {
+            let result = crate::self_test::run_matching_self_test()
+                .map(|_| "PASS · 3 проверки пройдены: точное совпадение, источники и порядок".to_string())
+                .map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+    }
+
     fn recover_database_async(&mut self, reason: &str) {
         let path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
         let (tx, rx) = bounded(1);
@@ -491,6 +510,26 @@ impl eframe::App for SnapshotApp{
             Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             None => {}
         }
+        let self_test_poll = self.self_test_rx.as_ref().map(|rx| rx.try_recv());
+        match self_test_poll {
+            Some(Ok(Ok(report))) => {
+                self.self_test_status = report.clone();
+                self.status = format!("Самопроверка завершена · {report}");
+                self.self_test_rx = None;
+            }
+            Some(Ok(Err(error))) => {
+                self.self_test_status = format!("FAIL · {error}");
+                self.status = format!("Самопроверка не пройдена: {error}");
+                self.self_test_rx = None;
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.self_test_status = "FAIL · тестовый поток завершился аварийно".into();
+                self.status = self.self_test_status.clone();
+                self.self_test_rx = None;
+            }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
+            None => {}
+        }
         let result_page_poll = self.result_page_rx.as_ref().map(|rx| rx.try_recv());
         match result_page_poll {
             Some(Ok(Ok((count, rows)))) => {
@@ -560,7 +599,7 @@ impl eframe::App for SnapshotApp{
             }
             None => {}
         }
-        let busy = self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some();
+        let busy = self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some();
         let records: i64 = self.sources.iter().map(|s| s.record_count).sum();
         let ready = self.db.is_some();
         egui::Panel::top("top").show(ui, |ui| {
@@ -701,6 +740,22 @@ impl eframe::App for SnapshotApp{
                         });
                     }
                     Page::Matching => {
+                        ui.heading("Сопоставление данных");
+                        ui.label(egui::RichText::new("Проверка наборов по точному совпадению значений в локальной базе SQLite").color(egui::Color32::from_gray(155)));
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.strong("Самопроверка механизма");
+                                    ui.label("Тестирует сопоставление на временных примерах. Ваши наборы и рабочая база не изменяются.");
+                                });
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.add_enabled(!busy, egui::Button::new("▶  Тест сопоставления")).clicked() { self.start_matching_self_test(); }
+                                });
+                            });
+                            ui.label(egui::RichText::new(&self.self_test_status).color(if self.self_test_status.starts_with("PASS") { egui::Color32::from_rgb(70,190,130) } else if self.self_test_status.starts_with("FAIL") { egui::Color32::from_rgb(220,95,85) } else { egui::Color32::from_gray(155) }));
+                            if self.self_test_rx.is_some() { ui.horizontal(|ui| { ui.spinner(); ui.label("Проверяем точность совпадений, происхождение строк и независимость от порядка источников…"); }); }
+                        });
+                        ui.add_space(10.0);
                         ui.heading("Точное сопоставление");
                         ui.label("Выберите два источника. Совпадение подтверждается запросом к SQLite.");
                         let sources = self.sources.clone();
@@ -779,6 +834,10 @@ impl eframe::App for SnapshotApp{
                                     }
                                 });
                             });
+                            if self.multi_rx.is_some() {
+                                ui.horizontal(|ui| { ui.spinner(); ui.strong("Считаем пересечения в SQLite…"); });
+                                ui.label("Запрос выполняется в фоновом потоке. На больших наборах это может занять заметное время; интерфейс остаётся доступен.");
+                            }
                             if ui.add_enabled(self.multi_selected.len()>=2 && !busy,egui::Button::new("Сопоставить выбранные источники")).clicked() {
                                 self.multi_count=None;
                                 self.multi_preview.clear();
@@ -820,7 +879,8 @@ impl eframe::App for SnapshotApp{
                                 let cancel=Arc::clone(&self.all_pairs_cancel);
                                 cancel.store(false,Ordering::Relaxed);
                                 let progress=Arc::clone(&self.all_pairs_progress);
-                                if let Ok(mut state)=progress.lock(){*state=(0,0);}
+                                let pair_total=ids.len().saturating_mul(ids.len().saturating_sub(1))/2;
+                                if let Ok(mut state)=progress.lock(){*state=(0,pair_total);}
                                 let (tx,rx)=bounded(1);
                                 self.all_pairs_rx=Some(rx);
                                 self.all_pairs_result=None;
