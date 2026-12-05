@@ -873,7 +873,7 @@ impl eframe::App for SnapshotApp{
                                 ui.label("SQLite выполняет точный подсчёт и формирует страницу результатов. На больших наборах операция может быть длительной.");
                                 if ui.button("Остановить сопоставление").clicked() {
                                     self.multi_cancel.store(true, Ordering::Relaxed);
-                                    if let Ok(handle) = self.multi_interrupt.lock() { if let Some(handle) = handle.as_ref() { handle.interrupt(); } }
+                                    if let Ok(handle) = self.multi_interrupt.lock() && let Some(handle) = handle.as_ref() { handle.interrupt(); }
                                     self.status = "Отправлена команда остановки SQLite…".into();
                                 }
                             }
