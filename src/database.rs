@@ -9,6 +9,28 @@ pub struct Database {
     data_dir: PathBuf,
 }
 
+/// Structured operation history row for the UI and diagnostics.
+#[derive(Debug, Clone)]
+pub struct OperationEntry {
+    pub id: i64,
+    pub kind: String,
+    pub details: String,
+    pub status: String,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub result_count: Option<i64>,
+    pub error: Option<String>,
+    pub duration_ms: Option<f64>,
+}
+
+/// One rejected input record, linked to its original source.
+#[derive(Debug, Clone)]
+pub struct ImportErrorEntry {
+    pub source_name: String,
+    pub record_no: i64,
+    pub message: String,
+}
+
 fn normalized_path_key(path: &Path) -> String {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
@@ -263,8 +285,8 @@ impl Database {
         Ok(())
     }
 
-    /// Return recent operation history, newest first.
-    pub fn recent_operations(&self, limit: u32) -> Result<Vec<String>> {
+    /// Return recent operation history as structured rows, newest first.
+    pub fn recent_operations(&self, limit: u32) -> Result<Vec<OperationEntry>> {
         let mut stmt = self.conn.prepare(
             "SELECT id,kind,details,status,started_at,finished_at,result_count,error,
                     CASE WHEN finished_at IS NULL THEN NULL
@@ -272,22 +294,17 @@ impl Database {
              FROM operation_journal ORDER BY id DESC LIMIT ?1"
         )?;
         let rows = stmt.query_map([limit.min(1000)], |row| {
-            let id: i64 = row.get(0)?;
-            let kind: String = row.get(1)?;
-            let details: String = row.get(2)?;
-            let status: String = row.get(3)?;
-            let started: String = row.get(4)?;
-            let finished: Option<String> = row.get(5)?;
-            let count: Option<i64> = row.get(6)?;
-            let error: Option<String> = row.get(7)?;
-            let duration_ms: Option<f64> = row.get(8)?;
-            Ok(format!(
-                "#{id} · {kind} · {status} · {started}{}{}{}{}",
-                finished.map(|value| format!(" → {value}")).unwrap_or_default(),
-                duration_ms.map(|value| format!(" · {:.0} мс", value)).unwrap_or_default(),
-                count.map(|value| format!(" · результат: {value}")).unwrap_or_default(),
-                if details.is_empty() { String::new() } else { format!(" · {details}") },
-            ) + &error.map(|value| format!(" · ошибка: {value}")).unwrap_or_default())
+            Ok(OperationEntry {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                details: row.get(2)?,
+                status: row.get(3)?,
+                started_at: row.get(4)?,
+                finished_at: row.get(5)?,
+                result_count: row.get(6)?,
+                error: row.get(7)?,
+                duration_ms: row.get(8)?,
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
@@ -306,13 +323,17 @@ impl Database {
         Ok(false)
     }
 
-    pub fn recent_errors(&self, limit: usize) -> Result<Vec<(String, i64, String)>> {
+    pub fn recent_errors(&self, limit: usize) -> Result<Vec<ImportErrorEntry>> {
         let mut stmt = self.conn.prepare(
             "SELECT s.name,e.record_no,e.message FROM import_errors e
              JOIN sources s ON s.id=e.source_id ORDER BY e.id DESC LIMIT ?1"
         )?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let rows = stmt.query_map([limit], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        let rows = stmt.query_map([limit], |row| Ok(ImportErrorEntry {
+            source_name: row.get(0)?,
+            record_no: row.get(1)?,
+            message: row.get(2)?,
+        }))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
@@ -343,10 +364,12 @@ mod tests {
         db.finish_operation(id, "completed", Some(42), None).unwrap();
         let entries = db.recent_operations(10).unwrap();
         assert_eq!(entries.len(), 1);
-        assert!(entries[0].contains("multi-source"));
-        assert!(entries[0].contains("completed"));
-        assert!(entries[0].contains("42"));
-        assert!(entries[0].contains("sources=1,2,3"));
+        assert_eq!(entries[0].kind, "multi-source");
+        assert_eq!(entries[0].status, "completed");
+        assert_eq!(entries[0].result_count, Some(42));
+        assert_eq!(entries[0].details, "sources=1,2,3");
+        assert!(entries[0].finished_at.is_some());
+        assert!(entries[0].duration_ms.is_some());
     }
 
     #[test]
