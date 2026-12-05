@@ -65,23 +65,37 @@ pub fn page_multi_matches(
     let values = stmt.query_map(params_from_iter(page_values), |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
+    // Fetch provenance for the whole page in one bounded query instead of
+    // issuing one SQLite round-trip per matched value (N+1 query pattern).
+    let mut detail_args = values.iter().cloned().map(Value::Text).collect::<Vec<_>>();
+    let value_marks = placeholders(1, detail_args.len());
+    let source_start = detail_args.len() + 1;
+    detail_args.extend(ids.iter().cloned());
     let detail_sql = format!(
-        "SELECT r.source_id,s.name,r.field_name,r.record_no,r.raw_value
+        "SELECT r.value,r.source_id,s.name,r.field_name,r.record_no,r.raw_value
          FROM records r JOIN sources s ON s.id=r.source_id
-         WHERE r.value=?1 AND r.source_id IN ({})
-         ORDER BY s.name,r.record_no", placeholders(2, ids.len())
+         WHERE r.value IN ({value_marks})
+           AND r.source_id IN ({})
+         ORDER BY r.value,s.name,r.record_no",
+        placeholders(source_start, ids.len())
     );
     let mut detail = conn.prepare(&detail_sql)?;
-    let mut rows = Vec::with_capacity(values.len());
-    for value in values {
-        let mut args = vec![Value::Text(value.clone())];
-        args.extend(ids.iter().cloned());
-        let hits = detail.query_map(params_from_iter(args), |r| Ok(MultiSourceHit {
-            source_id: r.get(0)?, source_name: r.get(1)?, field_name: r.get(2)?,
-            record_no: r.get::<_, i64>(3)?.max(0) as u64, raw_value: r.get(4)?,
-        }))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        rows.push(MultiMatchRow { value, sources: hits });
+    let mut provenance = std::collections::BTreeMap::<String, Vec<MultiSourceHit>>::new();
+    let hits = detail.query_map(params_from_iter(detail_args), |r| Ok((
+        r.get::<_, String>(0)?,
+        MultiSourceHit {
+            source_id: r.get(1)?, source_name: r.get(2)?, field_name: r.get(3)?,
+            record_no: r.get::<_, i64>(4)?.max(0) as u64, raw_value: r.get(5)?,
+        }
+    )))?;
+    for hit in hits {
+        let (value, source) = hit?;
+        provenance.entry(value).or_default().push(source);
     }
+    let rows = values.into_iter().map(|value| MultiMatchRow {
+        sources: provenance.remove(&value).unwrap_or_default(),
+        value,
+    }).collect();
     Ok((total.max(0) as u64, rows))
 }
 
