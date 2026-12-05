@@ -748,6 +748,32 @@ impl eframe::App for SnapshotApp{
                             }
                         });
                         ui.add_space(10.0);
+                        let ready_sources = self.sources.iter().filter(|source| source.status == "completed").count();
+                        let importing_sources = self.sources.iter().filter(|source| source.status == "running").count();
+                        let paused_sources = self.sources.iter().filter(|source| source.status == "paused").count();
+                        let failed_sources = self.sources.iter().filter(|source| source.status == "failed").count();
+                        ui.label(egui::RichText::new("СОСТОЯНИЕ ИСТОЧНИКОВ").small().strong().color(egui::Color32::from_rgb(139, 160, 184)));
+                        ui.horizontal_wrapped(|ui| {
+                            for (label, count, color) in [
+                                ("Готовы", ready_sources, egui::Color32::from_rgb(104, 198, 146)),
+                                ("Импортируются", importing_sources, egui::Color32::from_rgb(112, 174, 231)),
+                                ("Приостановлены", paused_sources, egui::Color32::from_rgb(235, 181, 91)),
+                                ("С ошибкой", failed_sources, egui::Color32::from_rgb(225, 119, 119)),
+                            ] {
+                                egui::Frame::new()
+                                    .fill(egui::Color32::from_rgb(26, 37, 52))
+                                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(48, 64, 84)))
+                                    .corner_radius(egui::CornerRadius::same(7))
+                                    .inner_margin(egui::Margin::symmetric(10, 6))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(egui::RichText::new(count.to_string()).strong().color(color));
+                                            ui.label(egui::RichText::new(label).small().color(egui::Color32::from_rgb(190, 202, 217)));
+                                        });
+                                    });
+                            }
+                        });
+                        ui.add_space(10.0);
                         ui.horizontal(|ui| {
                             if ui.button("＋ Добавить данные").clicked() { self.page = Page::Import; }
                             if ui.button("⇄ Сопоставить").clicked() { self.page = Page::Matching; }
