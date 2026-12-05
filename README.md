@@ -31,8 +31,7 @@ The following fields are never treated as addresses: `local_id`, `value`,
 `priv_hex`, `wif_compressed`, `wif_uncompressed`, and `wif`.
 They are metadata or private-key material and are excluded from the searchable index.
 
-TXT imports only checksum-valid Base58Check P2PKH addresses (mainnet and test-family
-version prefixes). HEX imports exactly 40 hexadecimal characters per line as opaque
+TXT imports standard Bitcoin addresses (Legacy/Base58Check, SegWit and Taproot) only when their checksums and encodings validate. HEX imports exactly 40 hexadecimal characters per line as opaque
 20-byte values, namespaced separately from Bitcoin addresses. BIN is deliberately
 rejected until its actual record structure is verified. Opaque 20-byte records are not
 assumed to be HASH160 or valid Bitcoin addresses. Arbitrary text and invalid address checksums
@@ -75,7 +74,7 @@ the Matching page to compare two source IDs.
 
 ## Remaining engineering work
 
-The current source is an in-progress implementation, not a production-verified release. The Import page discovers only the five approved filenames in `D:\\baza`, verifies the GZIP signature and never imports automatically. Before every import, the inspector samples up to 8 MiB, reports candidate format, extension-selected CSV/TSV delimiter, headers and valid-address/opaque20/error counts. The sample is evidence, not full-file certification. TXT accepts checksum-valid P2PKH; HEX lines are namespaced as opaque20; BIN and BLF remain blocked. Blockchair TSV is accepted only when an approved address header and valid address samples are present; numeric balances are not interpreted. GZIP header probing preserves the full stream. Unknown extensions and delimited files without approved address columns are rejected. Fatal errors and user cancellation roll back the incomplete source. Progress snapshots are shown in Monitoring, matching previews up to 100 values, and results export as CSV/JSONL/TXT.
+The current source is an in-progress implementation, not a production-verified release. The Import page discovers only the five approved filenames in `D:\\baza`, verifies the GZIP signature and never imports automatically. Before every import, the inspector samples up to 8 MiB, reports candidate format, extension-selected CSV/TSV delimiter, headers and valid-address/opaque20/error counts. The sample is evidence, not full-file certification. TXT accepts checksum-valid standard Bitcoin addresses including SegWit and Taproot; HEX lines are namespaced as opaque20; BIN and BLF remain blocked. Blockchair TSV is accepted only when an approved address header and valid address samples are present; numeric balances are not interpreted. GZIP header probing preserves the full stream. Unknown extensions and delimited files without approved address columns are rejected. Fatal errors and user cancellation preserve already committed batches and mark the source failed or paused; retrying the same unchanged file replays from byte zero and deduplicates committed rows. Progress snapshots are shown in Monitoring, matching previews up to 100 values, and results export as CSV/JSONL/TXT.
 
 Imports retain committed batches and can be replayed from byte zero after interruption; GZIP inputs are replayed rather than seeking to compressed offsets. The Settings page exposes bounded batch size, queue depth, disk reserve and a cooperative parser CPU throttle. The Results page supports substring search, address-field filtering, sorting and 100-row pages; CSV/JSONL exports include source field and record provenance. Reproducible import, matching and system-load benchmarks are available. The Windows CI generates and commits Cargo.lock on branch pushes. prepare_offline.bat generates the vendor tree and .cargo/config.toml, verifies locked offline tests/build, and packages these files with Cargo.lock into dist\snapshot-offline-deps.zip.
 
@@ -101,7 +100,7 @@ To prepare dependencies for an offline machine, run `prepare_offline.bat` once o
 
 ## Live import control and storage location
 
-The Monitoring page receives periodic progress snapshots with physical bytes read, total input bytes, parsed records, inserted rows, duplicates and errors. Import runs on a worker thread. The user can request cancellation; cancellation is cooperative at input-record/chunk boundaries and deletes the incomplete source so partial data is not mistaken for a finished import. This is rollback-on-cancel, not resumable import.
+The Monitoring page receives periodic progress snapshots with physical bytes read, total input bytes, parsed records, inserted rows, duplicates and errors. Import runs on a worker thread. The user can request cancellation; cancellation is cooperative at input-record/chunk boundaries and deletes the incomplete source so partial data is not mistaken for a finished import. This preserves committed batches rather than rolling them back. A retry replays the file from byte zero; it is idempotent, but it does not seek directly to the last checkpoint.
 
 The Settings page lets the user choose the data directory. The choice is persisted in `snapshot.settings` beside the executable; `SNAPSHOT_DATA_DIR` overrides it. The default remains `D:\SnapshotData`. Resource settings are stored as `snapshot.resources.json` inside the selected data directory and are applied to the next import. The CPU percentage is a cooperative parser duty target, not an operating-system hard CPU quota.
 
