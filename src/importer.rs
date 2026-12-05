@@ -523,6 +523,41 @@ mod bounded_reader_tests {
     }
 
     #[test]
+    fn txt_import_accepts_segwit_addresses() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("segwit.txt");
+        std::fs::write(&input, "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4\\n").unwrap();
+        let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+
+        let stats = import_file(&mut db, &input, "segwit fixture").unwrap();
+
+        assert_eq!(stats.records_inserted, 1);
+        assert_eq!(db.sources().unwrap()[0].record_count, 1);
+    }
+
+    #[test]
+    fn replaying_paused_import_keeps_existing_rows_and_adds_missing_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("resume.txt");
+        let first = "1BoatSLRHtKNngkdXEeobR76b53LETtpyT";
+        let second = "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy";
+        std::fs::write(&input, format!("{first}\\n{second}\\n")).unwrap();
+        let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+
+        let fingerprint = fingerprint_file(&input).unwrap();
+        let path = std::fs::canonicalize(&input).unwrap().display().to_string();
+        let source_id = db.create_source_fingerprinted("resume fixture", &path, Some(&fingerprint)).unwrap();
+        db.add_one_for_test(source_id, first, 1).unwrap();
+        db.set_source_status(source_id, "paused").unwrap();
+
+        let stats = import_file(&mut db, &input, "resume fixture").unwrap();
+
+        assert_eq!(db.sources().unwrap()[0].record_count, 2);
+        assert_eq!(stats.records_inserted, 1);
+        assert_eq!(stats.duplicates, 1);
+    }
+
+    #[test]
     fn oversized_line_is_discarded_without_consuming_the_next_line() {
         let mut input=vec![b'x';MAX_LINE_BYTES+128];
         input.extend_from_slice(b"\nvalid\n");
