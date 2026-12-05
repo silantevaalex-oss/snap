@@ -41,6 +41,8 @@ pub struct SnapshotApp{
     diagnostic_passed:bool,
     match_rx:Option<Receiver<MatchPageResult>>,
     multi_rx:Option<Receiver<MultiPageResult>>,
+    multi_cancel:Arc<AtomicBool>,
+    multi_interrupt:Arc<Mutex<Option<rusqlite::InterruptHandle>>>,
     all_pairs_rx:Option<Receiver<AllPairsResult>>,
     all_pairs_result:Option<Vec<(i64,i64,u64)>>,
     all_pairs_cancel:Arc<AtomicBool>,
@@ -96,7 +98,7 @@ impl SnapshotApp{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
             db:None,sources:vec![],discovered_files:vec![],startup_rx:Some(startup_rx),
             left_id:String::new(),right_id:String::new(),match_count:None,
-            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),self_test_rx:None,self_test_status:"Не запускался".into(),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
+            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,multi_cancel:Arc::new(AtomicBool::new(false)),multi_interrupt:Arc::new(Mutex::new(None)),all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),self_test_rx:None,self_test_status:"Не запускался".into(),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
             diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_entries:vec![],
@@ -184,13 +186,21 @@ impl SnapshotApp{
         let offset = self.multi_page.saturating_mul(100);
         let (tx, rx) = bounded(1);
         self.multi_rx = Some(rx);
+        self.multi_cancel.store(false, Ordering::Relaxed);
+        if let Ok(mut handle) = self.multi_interrupt.lock() { *handle = None; }
+        let cancel = Arc::clone(&self.multi_cancel);
+        let interrupt = Arc::clone(&self.multi_interrupt);
         self.status = format!("Загрузка страницы {} multi-source…", self.multi_page + 1);
         thread::spawn(move || {
             let result = (|| -> anyhow::Result<(u64, Vec<MultiMatchRow>)> {
                 let db = Database::open(&path)?;
                 for id in &ids { if !db.source_exists(*id)? { anyhow::bail!("источник #{id} не существует"); } }
+                let handle = db.conn.get_interrupt_handle();
+                if let Ok(mut slot) = interrupt.lock() { *slot = Some(handle); }
+                if cancel.load(Ordering::Relaxed) { anyhow::bail!("multi-source matching cancelled by user"); }
                 crate::multi_matching::page_multi_matches(&db.conn, &ids, &query, descending, 100, offset)
             })().map_err(|error| error.to_string());
+            if let Ok(mut slot) = interrupt.lock() { *slot = None; }
             let _ = tx.send(result);
         });
     }
@@ -465,16 +475,19 @@ impl eframe::App for SnapshotApp{
                 self.multi_count=Some(count);
                 self.multi_preview=rows;
                 self.multi_rx=None;
+                if let Ok(mut handle) = self.multi_interrupt.lock() { *handle = None; }
                 self.status=format!("Multi-source завершён · {count} уникальных пересечений");
             }
             Some(Ok(Err(error)))=>{
                 self.multi_rx=None;
                 self.multi_count=None;
                 self.multi_preview.clear();
-                self.status=format!("Ошибка multi-source: {error}");
+                self.status=if self.multi_cancel.load(Ordering::Relaxed) || error.to_ascii_lowercase().contains("interrupt") || error.contains("multi-source matching cancelled by user") { "Сопоставление нескольких источников остановлено".into() } else { format!("Ошибка multi-source: {error}") };
+                if let Ok(mut handle) = self.multi_interrupt.lock() { *handle = None; }
             }
             Some(Err(TryRecvError::Disconnected))=>{
                 self.multi_rx=None;
+                if let Ok(mut handle) = self.multi_interrupt.lock() { *handle = None; }
                 self.status="Поток multi-source завершился аварийно".into();
             }
             Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
@@ -857,7 +870,12 @@ impl eframe::App for SnapshotApp{
                             });
                             if self.multi_rx.is_some() {
                                 ui.horizontal(|ui| { ui.spinner(); ui.strong("Считаем пересечения в SQLite…"); });
-                                ui.label("Запрос выполняется в фоновом потоке. На больших наборах это может занять заметное время; интерфейс остаётся доступен.");
+                                ui.label("SQLite выполняет точный подсчёт и формирует страницу результатов. На больших наборах операция может быть длительной.");
+                                if ui.button("Остановить сопоставление").clicked() {
+                                    self.multi_cancel.store(true, Ordering::Relaxed);
+                                    if let Ok(handle) = self.multi_interrupt.lock() { if let Some(handle) = handle.as_ref() { handle.interrupt(); } }
+                                    self.status = "Отправлена команда остановки SQLite…".into();
+                                }
                             }
                             if ui.add_enabled(self.multi_selected.len()>=2 && !busy,egui::Button::new("Сопоставить выбранные источники")).clicked() {
                                 self.multi_count=None;
