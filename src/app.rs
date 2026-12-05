@@ -404,17 +404,10 @@ impl SnapshotApp{
             return;
         }
         let path=PathBuf::from(self.file_path.trim());
-        if !path.is_file(){
-            self.status="Выберите существующий файл".into();
+        if path.as_os_str().is_empty() {
+            self.status="Выберите файл и выполните проверку".into();
             return;
         }
-        let path = match std::fs::canonicalize(&path) {
-            Ok(path) => path,
-            Err(error) => {
-                self.status=format!("Не удалось определить полный путь входного файла: {error}");
-                return;
-            }
-        };
         let file_name=path.file_name().and_then(|name|name.to_str()).unwrap_or("").to_ascii_lowercase();
         let logical_name=file_name.strip_suffix(".gz").unwrap_or(&file_name);
         let supported_extension=[".csv",".tsv",".jsonl",".ndjson",".txt",".hex"]
@@ -599,8 +592,7 @@ impl eframe::App for SnapshotApp{
         let diagnostic_poll = self.diagnostic_rx.as_ref().map(|rx| rx.try_recv());
         match diagnostic_poll {
             Some(Ok(Ok((report, supported, inspected_path)))) => {
-                let current_path = std::fs::canonicalize(self.file_path.trim())
-                    .map(|path| path.display().to_string()).unwrap_or_default();
+                let current_path = PathBuf::from(self.file_path.trim()).display().to_string();
                 let same_file = current_path == inspected_path;
                 self.diagnostic_report = report;
                 self.diagnostic_passed = supported && same_file;
