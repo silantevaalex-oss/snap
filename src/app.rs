@@ -363,15 +363,11 @@ impl SnapshotApp{
             self.status = "Дождитесь завершения текущей операции".into();
             return;
         }
-        let selected = PathBuf::from(self.file_path.trim());
-        if !selected.is_file() {
-            self.status = "Выберите существующий файл".into();
+        let path = PathBuf::from(self.file_path.trim());
+        if path.as_os_str().is_empty() {
+            self.status = "Укажите путь к файлу".into();
             return;
         }
-        let path = match std::fs::canonicalize(&selected) {
-            Ok(path) => path,
-            Err(error) => { self.status = format!("Не удалось определить путь: {error}"); return; }
-        };
         let name = path.file_name().and_then(|v| v.to_str()).unwrap_or("").to_ascii_lowercase();
         let logical = name.strip_suffix(".gz").unwrap_or(&name);
         if ![".csv", ".tsv", ".jsonl", ".ndjson", ".txt", ".hex"].iter().any(|ext| logical.ends_with(ext)) {
@@ -1058,29 +1054,15 @@ impl eframe::App for SnapshotApp{
                                                 ui.label(egui::RichText::new("ОЖИДАЕТ ПРОВЕРКИ").small().color(egui::Color32::from_rgb(224, 184, 104)));
                                             }
                                         });
-                                        match std::fs::metadata(&selected_path) {
-                                            Ok(metadata) if metadata.is_file() => {
-                                                let file_name = selected_path.file_name().and_then(|v| v.to_str()).unwrap_or("Файл");
-                                                let size = metadata.len();
-                                                let size_label = if size >= 1024 * 1024 * 1024 {
-                                                    format!("{:.2} ГБ", size as f64 / (1024.0 * 1024.0 * 1024.0))
-                                                } else if size >= 1024 * 1024 {
-                                                    format!("{:.1} МБ", size as f64 / (1024.0 * 1024.0))
-                                                } else if size >= 1024 {
-                                                    format!("{:.1} КБ", size as f64 / 1024.0)
-                                                } else {
-                                                    format!("{size} байт")
-                                                };
-                                                ui.label(egui::RichText::new(file_name).strong().color(egui::Color32::from_rgb(230, 238, 248)));
-                                                ui.label(egui::RichText::new(format!("Размер: {size_label}")).color(egui::Color32::from_rgb(196, 209, 226)));
-                                                ui.label(egui::RichText::new(selected_path.display().to_string()).small().color(egui::Color32::from_rgb(165, 181, 201)));
-                                                if size >= 1024 * 1024 * 1024 {
-                                                    ui.label(egui::RichText::new("Большой файл: подготовка и импорт могут занять продолжительное время. Интерфейс должен оставаться доступным; прогресс отображается в Мониторинге.").color(egui::Color32::from_rgb(245, 194, 110)));
-                                                }
-                                            }
-                                            _ => {
-                                                ui.label(egui::RichText::new("Файл по этому пути не найден. Проверьте путь или выберите файл через «Обзор…».").color(egui::Color32::from_rgb(225, 153, 135)));
-                                            }
+                                        let file_name = selected_path.file_name().and_then(|v| v.to_str()).unwrap_or("Файл");
+                                        ui.label(egui::RichText::new(file_name).strong().color(egui::Color32::from_rgb(230, 238, 248)));
+                                        ui.label(egui::RichText::new(selected_path.display().to_string()).small().color(egui::Color32::from_rgb(165, 181, 201)));
+                                        if self.diagnostic_passed {
+                                            ui.label(egui::RichText::new(&self.diagnostic_report).small().color(egui::Color32::from_rgb(196, 209, 226)));
+                                        } else if self.diagnostic_rx.is_some() {
+                                            ui.label(egui::RichText::new("Проверяем файл в фоновом потоке.").color(egui::Color32::from_rgb(112, 174, 231)));
+                                        } else {
+                                            ui.label(egui::RichText::new("Размер, доступность и структура файла будут определены при проверке.").color(egui::Color32::from_gray(155)));
                                         }
                                     });
                             }
