@@ -46,6 +46,8 @@ type MultiPageResult = Result<(u64, Vec<MultiMatchRow>), String>;
 type AllPairsResult = Result<Vec<(i64, i64, u64)>, String>;
 type WarmResult = Result<u64, String>;
 type TextResult = Result<String, String>;
+type JournalResult = Result<JournalData, String>;
+enum JournalData { Operations(Vec<OperationEntry>), Errors(Vec<ImportErrorEntry>) }
 
 pub struct SnapshotApp{
     page:Page,
@@ -100,6 +102,7 @@ pub struct SnapshotApp{
     result_field_filter:String,
     result_page:usize,
     result_descending:bool,
+    journal_rx:Option<Receiver<JournalResult>>,
     journal_entries:Vec<OperationEntry>,
     journal_errors:Vec<ImportErrorEntry>,
     journal_show_errors:bool,
@@ -132,7 +135,7 @@ impl SnapshotApp{
             status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,multi_cancel:Arc::new(AtomicBool::new(false)),multi_interrupt:Arc::new(Mutex::new(None)),all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),self_test_rx:None,self_test_status:"Не запускался".into(),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
             export_path,
-            diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_entries:vec![],journal_errors:vec![],journal_show_errors:false,
+            diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_rx:None,journal_entries:vec![],journal_errors:vec![],journal_show_errors:false,
             import_cancel:Arc::new(AtomicBool::new(false)),import_started:None,
             resource_settings,resource_settings_status:"Параметры по умолчанию".into()
         }
@@ -144,6 +147,24 @@ impl SnapshotApp{
         thread::spawn(move || {
             let result = discover_known_sources(std::path::Path::new("D:\\baza"))
                 .map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+    }
+    fn load_journal(&mut self, show_errors: bool) {
+        if self.journal_rx.is_some() { return; }
+        let path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+        let (tx, rx) = bounded(1);
+        self.journal_show_errors = show_errors;
+        self.journal_rx = Some(rx);
+        self.status = if show_errors { "Загружаем ошибки импорта…".into() } else { "Загружаем историю операций…".into() };
+        thread::spawn(move || {
+            let result = Database::open(&path).and_then(|db| {
+                if show_errors {
+                    db.recent_errors(500).map(JournalData::Errors)
+                } else {
+                    db.recent_operations(200).map(JournalData::Operations)
+                }
+            }).map_err(|error| error.to_string());
             let _ = tx.send(result);
         });
     }
@@ -519,6 +540,29 @@ impl eframe::App for SnapshotApp{
             Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             None => {}
         }
+        let journal_poll = self.journal_rx.as_ref().map(|rx| rx.try_recv());
+        match journal_poll {
+            Some(Ok(Ok(JournalData::Operations(entries)))) => {
+                self.journal_entries = entries;
+                self.journal_rx = None;
+                self.status = "История операций обновлена".into();
+            }
+            Some(Ok(Ok(JournalData::Errors(errors)))) => {
+                self.journal_errors = errors;
+                self.journal_rx = None;
+                self.status = "Список ошибок импорта обновлён".into();
+            }
+            Some(Ok(Err(error))) => {
+                self.journal_rx = None;
+                self.status = format!("Не удалось загрузить журнал: {error}");
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.journal_rx = None;
+                self.status = "Поток загрузки журнала завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None => {}
+        }
         let discovery_poll = self.discovery_rx.as_ref().map(|rx| rx.try_recv());
         match discovery_poll {
             Some(Ok(Ok(files))) => { self.discovered_files = files; self.discovery_rx = None; }
@@ -724,7 +768,7 @@ impl eframe::App for SnapshotApp{
             }
             None => {}
         }
-        let busy = self.source_refresh_rx.is_some() || self.delete_source_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some() || self.discovery_rx.is_some();
+        let busy = self.source_refresh_rx.is_some() || self.delete_source_rx.is_some() || self.journal_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some() || self.discovery_rx.is_some();
         let records: i64 = self.sources.iter().map(|s| s.record_count).sum();
         let ready = self.db.is_some();
         egui::Panel::top("top").show(ui, |ui| {
@@ -1563,19 +1607,13 @@ impl eframe::App for SnapshotApp{
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             if ui.selectable_label(!self.journal_show_errors, "История операций").clicked() {
-                                self.journal_show_errors = false;
-                                self.journal_entries = self.db.as_ref().and_then(|db| db.recent_operations(200).ok()).unwrap_or_default();
+                                self.load_journal(false);
                             }
                             if ui.selectable_label(self.journal_show_errors, "Ошибки импорта").clicked() {
-                                self.journal_show_errors = true;
-                                self.journal_errors = self.db.as_ref().and_then(|db| db.recent_errors(500).ok()).unwrap_or_default();
+                                self.load_journal(true);
                             }
-                            if ui.button("↻ Обновить").clicked() {
-                                if self.journal_show_errors {
-                                    self.journal_errors = self.db.as_ref().and_then(|db| db.recent_errors(500).ok()).unwrap_or_default();
-                                } else {
-                                    self.journal_entries = self.db.as_ref().and_then(|db| db.recent_operations(200).ok()).unwrap_or_default();
-                                }
+                            if ui.add_enabled(self.journal_rx.is_none(), egui::Button::new("↻ Обновить")).clicked() {
+                                self.load_journal(self.journal_show_errors);
                             }
                         });
                         if self.journal_show_errors {
