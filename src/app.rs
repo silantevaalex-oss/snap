@@ -768,8 +768,8 @@ impl eframe::App for SnapshotApp{
                                 ui.add_space(4.0);
                                 ui.label(egui::RichText::new("Нажмите «Обзор…» ниже и выберите файл на компьютере. Если путь уже известен, его можно вставить в поле вручную.").color(egui::Color32::from_rgb(220, 230, 241)));
                                 ui.add_space(5.0);
-                                ui.label("Поддерживаемые форматы: CSV, TSV, JSONL, TXT, HEX и GZIP-архивы поддерживаемых файлов.");
-                                ui.label("Для обычного списка адресов подойдёт TXT: один адрес на строку. Для таблиц используйте CSV/TSV с колонкой адреса.");
+                                ui.label("Поддерживаются: CSV, TSV, JSONL, TXT и HEX; также поддерживаются GZIP-архивы этих форматов.");
+                                ui.label("TXT: только Bitcoin Legacy (P2PKH, адреса начинаются с «1»), по одному на строку. Для SegWit (bc1…) и других типов используйте CSV/TSV или JSONL с полем address, legacy, legacy_uncompressed, nested_segwit либо native_segwit.");
                                 ui.label(egui::RichText::new("Важно: файл не отправляется в интернет. Он читается локально и сначала проходит проверку формата.").small().color(egui::Color32::from_rgb(155, 204, 177)));
                             });
                         ui.add_space(10.0);
@@ -780,7 +780,7 @@ impl eframe::App for SnapshotApp{
                                 if path_response.changed() { self.diagnostic_report.clear(); self.diagnostic_passed = false; }
                                 if ui.button("📂 Обзор…").clicked()
                                     && let Some(p) = rfd::FileDialog::new()
-                                        .add_filter("Файлы адресов и наборы данных", &["txt", "csv", "tsv", "jsonl", "json", "hex", "gz"])
+                                        .add_filter("Файлы адресов и наборы данных", &["txt", "csv", "tsv", "jsonl", "ndjson", "hex", "gz"])
                                         .pick_file() {
                                         self.file_path = p.display().to_string();
                                         self.diagnostic_report.clear();
