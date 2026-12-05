@@ -36,6 +36,7 @@ fn source_status_color(status: &str) -> egui::Color32 {
 }
 
 type StartupResult = Result<(Database, Vec<DiscoveredFile>), String>;
+type SourcesResult = Result<Vec<SourceInfo>, String>;
 type DiscoveryResult = Result<Vec<DiscoveredFile>, String>;
 type ImportResult = Result<(Result<(ImportStats, String), String>, Database), String>;
 type DiagnosticResult = Result<(String, bool, String), String>;
@@ -61,6 +62,7 @@ pub struct SnapshotApp{
     status:String,
     startup_rx:Option<Receiver<StartupResult>>,
     discovery_rx:Option<Receiver<DiscoveryResult>>,
+    source_refresh_rx:Option<Receiver<SourcesResult>>,
     import_rx:Option<Receiver<ImportResult>>,
     diagnostic_rx:Option<Receiver<DiagnosticResult>>,
     diagnostic_passed:bool,
@@ -123,7 +125,7 @@ impl SnapshotApp{
         });
         Self{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
-            db:None,sources:vec![],selected_source_id:None,confirm_delete_source:None,discovered_files:vec![],startup_rx:Some(startup_rx),discovery_rx:None,
+            db:None,sources:vec![],selected_source_id:None,confirm_delete_source:None,discovered_files:vec![],startup_rx:Some(startup_rx),discovery_rx:None,source_refresh_rx:None,
             left_id:String::new(),right_id:String::new(),match_count:None,
             status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,multi_cancel:Arc::new(AtomicBool::new(false)),multi_interrupt:Arc::new(Mutex::new(None)),all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),self_test_rx:None,self_test_status:"Не запускался".into(),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
@@ -144,19 +146,23 @@ impl SnapshotApp{
         });
     }
     fn refresh_sources(&mut self){
-        match self.db.as_ref() {
-            Some(db) => match db.sources() {
-                Ok(sources) => self.sources = sources,
-                Err(error) => {
-                    self.sources.clear();
-                    self.status = format!("Не удалось обновить список источников: {error}");
-                }
-            },
-            None => self.sources.clear(),
+        if self.source_refresh_rx.is_some() { return; }
+        if self.db.is_none() {
+            self.sources.clear();
+            return;
         }
+        let path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+        let (tx, rx) = bounded(1);
+        self.source_refresh_rx = Some(rx);
+        thread::spawn(move || {
+            let result = Database::open(&path)
+                .and_then(|db| db.sources())
+                .map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
     }
     fn change_data_dir(&mut self, path: PathBuf) {
-        if self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() || self.discovery_rx.is_some() { self.status="Нельзя менять каталог во время активной операции".into(); return; }
+        if self.source_refresh_rx.is_some() || self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() || self.discovery_rx.is_some() { self.status="Нельзя менять каталог во время активной операции".into(); return; }
         if let Err(e)=std::fs::create_dir_all(&path) { self.status=format!("Не удалось создать каталог: {e}"); return; }
         match Database::open(&path.join("snapshot.sqlite")) {
             Ok(db) => {
@@ -468,6 +474,23 @@ impl eframe::App for SnapshotApp{
             }
             Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             None=>{}
+        }
+        let source_refresh_poll = self.source_refresh_rx.as_ref().map(|rx| rx.try_recv());
+        match source_refresh_poll {
+            Some(Ok(Ok(sources))) => {
+                self.sources = sources;
+                self.source_refresh_rx = None;
+            }
+            Some(Ok(Err(error))) => {
+                self.source_refresh_rx = None;
+                self.status = format!("Не удалось обновить список источников: {error}");
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.source_refresh_rx = None;
+                self.status = "Поток обновления источников завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None => {}
         }
         let discovery_poll = self.discovery_rx.as_ref().map(|rx| rx.try_recv());
         match discovery_poll {
