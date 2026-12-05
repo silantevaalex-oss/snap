@@ -49,7 +49,7 @@ fn main() -> eframe::Result<()> {
             style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(45, 70, 98);
             style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(42, 91, 145);
             cc.egui_ctx.set_visuals(style.visuals.clone());
-            cc.egui_ctx.set_style(style);
+            cc.egui_ctx.set_style_of(egui::Theme::Dark, style);
             cc.egui_ctx.set_pixels_per_point(1.08);
             Ok(Box::new(app::SnapshotApp::new(cc)))
         }),
