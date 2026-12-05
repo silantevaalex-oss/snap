@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 use std::{fs::File, io::{BufRead, BufReader, Read}, path::Path, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}};
 
-use crate::{database::Database, model::ImportStats, normalize::{normalize_address, normalize_opaque20_hex, normalize_p2pkh}};
+use crate::{database::Database, model::ImportStats, normalize::{normalize_address, normalize_opaque20_hex}};
 
 static BATCH_SIZE: AtomicUsize = AtomicUsize::new(10_000);
 static QUEUE_BATCHES: AtomicUsize = AtomicUsize::new(2);
@@ -269,7 +269,7 @@ fn add_values(sender:&Sender<DbMessage>, batch:&mut Vec<ImportRow>, stats:&mut I
     let normalized = if field.starts_with("opaque20_") {
         normalize_opaque20_hex(raw)
     } else if field == "text" {
-        normalize_p2pkh(raw)
+        normalize_address(raw)
     } else {
         normalize_address(raw)
     };
@@ -278,7 +278,7 @@ fn add_values(sender:&Sender<DbMessage>, batch:&mut Vec<ImportRow>, stats:&mut I
         push_row(sender, batch)?;
     } else if field == "text" {
         stats.errors += 1;
-        send_error(sender,no,"invalid Base58Check P2PKH address")?;
+        send_error(sender,no,"invalid Bitcoin address checksum or format")?;
     }
     Ok(())
 }
