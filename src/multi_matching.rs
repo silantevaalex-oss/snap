@@ -22,7 +22,7 @@ pub fn count_multi_matches(conn: &Connection, source_ids: &[i64]) -> Result<u64>
         "SELECT COUNT(*) FROM (
            SELECT value FROM records
            WHERE source_id IN ({})
-           GROUP BY value HAVING COUNT(DISTINCT source_id) >= 2
+           GROUP BY value HAVING COUNT(*) >= 2
          )", placeholders(1, ids.len())
     );
     let count: i64 = conn.query_row(&sql, params_from_iter(ids), |row| row.get(0))?;
@@ -41,7 +41,7 @@ pub fn page_multi_matches(
         "SELECT COUNT(*) FROM (
            SELECT value FROM records WHERE source_id IN ({marks})
              AND (?{}='' OR instr(value,?{})>0)
-           GROUP BY value HAVING COUNT(DISTINCT source_id) >= 2
+           GROUP BY value HAVING COUNT(*) >= 2
          )", ids.len()+1, ids.len()+1
     );
     let mut count_values = ids.to_vec();
@@ -53,7 +53,7 @@ pub fn page_multi_matches(
     let page_sql = format!(
         "SELECT value FROM records WHERE source_id IN ({marks})
            AND (?{}='' OR instr(value,?{})>0)
-         GROUP BY value HAVING COUNT(DISTINCT source_id)>=2
+         GROUP BY value HAVING COUNT(*)>=2
          ORDER BY value {order} LIMIT ?{} OFFSET ?{}",
         ids.len()+1, ids.len()+1, ids.len()+2, ids.len()+3
     );
@@ -270,7 +270,7 @@ pub fn export_multi_matches_controlled(
          FROM records r JOIN sources s ON s.id=r.source_id
          WHERE r.source_id IN ({marks})
            AND r.value IN (SELECT value FROM records WHERE source_id IN ({marks})
-                           GROUP BY value HAVING COUNT(DISTINCT source_id)>=2)
+                           GROUP BY value HAVING COUNT(*)>=2)
          ORDER BY r.value,s.name,r.record_no"
     );
     // The SQL reuses the same numbered placeholders in both IN clauses.
@@ -280,13 +280,13 @@ pub fn export_multi_matches_controlled(
         format!(
             "SELECT COUNT(*) FROM records WHERE source_id IN ({marks})
              AND value IN (SELECT value FROM records WHERE source_id IN ({marks})
-                           GROUP BY value HAVING COUNT(DISTINCT source_id)>=2)",
+                           GROUP BY value HAVING COUNT(*)>=2)",
             marks = placeholders(1, ids.len())
         )
     } else {
         format!(
             "SELECT COUNT(*) FROM (SELECT value FROM records WHERE source_id IN ({marks})
-             GROUP BY value HAVING COUNT(DISTINCT source_id)>=2)",
+             GROUP BY value HAVING COUNT(*)>=2)",
             marks = placeholders(1, ids.len())
         )
     };
@@ -362,7 +362,7 @@ mod tests {
             "EXPLAIN QUERY PLAN
              SELECT value FROM records
              WHERE source_id IN (?1, ?2)
-             GROUP BY value HAVING COUNT(DISTINCT source_id) >= 2
+             GROUP BY value HAVING COUNT(*) >= 2
              ORDER BY value LIMIT 100"
         ).unwrap();
         let plan = stmt.query_map([1_i64, 2_i64], |row| row.get::<_, String>(3))
