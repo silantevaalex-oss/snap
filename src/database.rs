@@ -65,7 +65,19 @@ impl Database {
                source_id INTEGER PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
                record_no INTEGER NOT NULL,
                byte_offset INTEGER NOT NULL DEFAULT 0
-             );"
+             );
+             CREATE TABLE IF NOT EXISTS operation_journal(
+               id INTEGER PRIMARY KEY,
+               kind TEXT NOT NULL,
+               details TEXT NOT NULL DEFAULT '',
+               status TEXT NOT NULL,
+               started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+               finished_at TEXT,
+               result_count INTEGER,
+               error TEXT
+             );
+             CREATE INDEX IF NOT EXISTS idx_operation_journal_started
+               ON operation_journal(id DESC);"
         )?;
         let schema_version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if schema_version < 2 {
@@ -223,6 +235,59 @@ impl Database {
         Ok(self.conn.query_row("SELECT 1 FROM sources WHERE id=?1", [id], |_| Ok(())).optional()?.is_some())
     }
 
+    /// Persist the start of a user-visible operation in the local database.
+    pub fn start_operation(&self, kind: &str, details: &str) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO operation_journal(kind,details,status) VALUES(?1,?2,'running')",
+            params![kind, details.chars().take(1000).collect::<String>()],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Finalize a journal entry. Status is one of completed, cancelled, or failed.
+    pub fn finish_operation(
+        &self,
+        operation_id: i64,
+        status: &str,
+        result_count: Option<u64>,
+        error: Option<&str>,
+    ) -> Result<()> {
+        let count = result_count.map(i64::try_from).transpose()
+            .context("operation result count exceeds SQLite INTEGER range")?;
+        self.conn.execute(
+            "UPDATE operation_journal
+             SET status=?1, finished_at=CURRENT_TIMESTAMP, result_count=?2, error=?3
+             WHERE id=?4",
+            params![status, count, error.map(|value| value.chars().take(1000).collect::<String>()), operation_id],
+        )?;
+        Ok(())
+    }
+
+    /// Return recent operation history, newest first.
+    pub fn recent_operations(&self, limit: u32) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id,kind,details,status,started_at,finished_at,result_count,error
+             FROM operation_journal ORDER BY id DESC LIMIT ?1"
+        )?;
+        let rows = stmt.query_map([limit.min(1000)], |row| {
+            let id: i64 = row.get(0)?;
+            let kind: String = row.get(1)?;
+            let details: String = row.get(2)?;
+            let status: String = row.get(3)?;
+            let started: String = row.get(4)?;
+            let finished: Option<String> = row.get(5)?;
+            let count: Option<i64> = row.get(6)?;
+            let error: Option<String> = row.get(7)?;
+            Ok(format!(
+                "#{id} · {kind} · {status} · {started}{}{}{}",
+                finished.map(|value| format!(" → {value}")).unwrap_or_default(),
+                count.map(|value| format!(" · результат: {value}")).unwrap_or_default(),
+                if details.is_empty() { String::new() } else { format!(" · {details}") },
+            ) + &error.map(|value| format!(" · ошибка: {value}")).unwrap_or_default())
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// Prevent result exports from truncating any file already registered as an input source.
     pub fn is_source_path(&self, path: &Path) -> Result<bool> {
         let target = normalized_path_key(path);
@@ -265,6 +330,20 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn operation_journal_persists_start_and_completion() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+        let id = db.start_operation("multi-source", "sources=1,2,3").unwrap();
+        db.finish_operation(id, "completed", Some(42), None).unwrap();
+        let entries = db.recent_operations(10).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].contains("multi-source"));
+        assert!(entries[0].contains("completed"));
+        assert!(entries[0].contains("42"));
+        assert!(entries[0].contains("sources=1,2,3"));
+    }
 
     #[test]
     fn identical_content_fingerprint_is_rejected_across_paths() {
