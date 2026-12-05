@@ -135,6 +135,19 @@ impl Database {
                  PRAGMA user_version=4;"
             )?;
         }
+        if schema_version < 5 {
+            // Before lifecycle tracking existed, imported sources had no status.
+            // Backfill only legacy/default-pending rows; never overwrite paused,
+            // running, or failed states from newer versions.
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 UPDATE sources
+                    SET status = CASE WHEN record_count > 0 THEN 'completed' ELSE 'pending' END
+                  WHERE status = 'pending';
+                 PRAGMA user_version=5;
+                 COMMIT;"
+            )?;
+        }
         // The unique (source_id, value) index already serves source-scoped
         // lookups; the older non-unique duplicate index only wastes disk.
         conn.execute_batch("DROP INDEX IF EXISTS idx_records_source_value;")?;
@@ -375,6 +388,29 @@ mod tests {
         assert_eq!(entries[0].details, "sources=1,2,3");
         assert!(entries[0].finished_at.is_some());
         assert!(entries[0].duration_ms.is_some());
+    }
+
+    #[test]
+    fn legacy_pending_sources_are_backfilled_without_overwriting_paused_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.sqlite");
+        {
+            let mut db = Database::open(&path).unwrap();
+            let completed = db.create_source("legacy completed", "D:\\legacy-completed.txt").unwrap();
+            db.add_one_for_test(completed, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT", 1).unwrap();
+            let empty = db.create_source("legacy empty", "D:\\legacy-empty.txt").unwrap();
+            let paused = db.create_source("legacy paused", "D:\\legacy-paused.txt").unwrap();
+            db.add_one_for_test(paused, "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy", 1).unwrap();
+            db.set_source_status(paused, "paused").unwrap();
+            db.conn.execute("UPDATE sources SET status='pending' WHERE id IN (?1,?2)", params![completed,empty]).unwrap();
+            db.conn.execute_batch("PRAGMA user_version=4;").unwrap();
+        }
+        let db = Database::open(&path).unwrap();
+        let sources = db.sources().unwrap();
+        let status = |name: &str| sources.iter().find(|source| source.name == name).unwrap().status.as_str();
+        assert_eq!(status("legacy completed"), "completed");
+        assert_eq!(status("legacy empty"), "pending");
+        assert_eq!(status("legacy paused"), "paused");
     }
 
     #[test]
