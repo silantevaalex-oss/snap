@@ -210,7 +210,7 @@ mod tests {
     fn txt_accepts_segwit_addresses() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("segwit.txt");
-        std::fs::write(&path, "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4\\n").unwrap();
+        std::fs::write(&path, "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4\n").unwrap();
         let report = inspect_file(&path).unwrap();
         assert_eq!(report.valid_address_samples, 1);
         assert_eq!(report.invalid_samples, 0);
