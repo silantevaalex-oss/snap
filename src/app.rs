@@ -821,7 +821,17 @@ impl eframe::App for SnapshotApp{
                                     let result = (|| -> anyhow::Result<(u64,Vec<MatchRow>)> {
                                         let db = Database::open(&path)?;
                                         if !db.source_exists(left)? || !db.source_exists(right)? { anyhow::bail!("источник не существует"); }
-                                        Ok((matching::count_matches(&db.conn,left,right)?, matching::sample_matches(&db.conn,left,right,100)?))
+                                        let operation_id = db.start_operation("pairwise matching", &format!("source_a={left},source_b={right}"))?;
+                                        let comparison = (|| -> anyhow::Result<(u64,Vec<MatchRow>)> {
+                                            let count = matching::count_matches(&db.conn,left,right)?;
+                                            let rows = matching::sample_matches(&db.conn,left,right,100)?;
+                                            Ok((count,rows))
+                                        })();
+                                        match &comparison {
+                                            Ok((count,_)) => { let _ = db.finish_operation(operation_id,"completed",Some(*count),None); }
+                                            Err(error) => { let _ = db.finish_operation(operation_id,"failed",None,Some(&error.to_string())); }
+                                        }
+                                        comparison
                                     })().map_err(|e| e.to_string());
                                     let _ = tx.send(result);
                                 });
