@@ -1540,19 +1540,48 @@ impl eframe::App for SnapshotApp{
                             } else if self.match_preview.is_empty() {
                                 ui.label("На этой странице нет строк. Вернитесь на предыдущую страницу или обновите выборку.");
                             } else {
-                                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                                    for row in &self.match_preview {
-                                        ui.monospace(&row.value);
-                                        ui.label(egui::RichText::new(format!(
-                                            "Источник #{} · {} · запись {}  ↔  источник #{} · {} · запись {}",
-                                            row.left_source,row.left_field,row.left_record_no,
-                                            row.right_source,row.right_field,row.right_record_no
-                                        )).small().color(egui::Color32::from_gray(150)));
-                                        if row.left_raw != row.value || row.right_raw != row.value {
-                                            ui.label(egui::RichText::new(format!("Исходные значения: {}  |  {}",row.left_raw,row.right_raw)).small().color(egui::Color32::from_gray(125)));
-                                        }
-                                        ui.add_space(4.0);
-                                    }
+                                egui::ScrollArea::both().max_height(430.0).auto_shrink([false, false]).show(ui, |ui| {
+                                    egui::Grid::new("match_results_table")
+                                        .striped(true)
+                                        .num_columns(4)
+                                        .min_col_width(48.0)
+                                        .spacing(egui::vec2(14.0, 9.0))
+                                        .show(ui, |ui| {
+                                            ui.label(egui::RichText::new("№").small().strong().color(egui::Color32::from_gray(145)));
+                                            ui.label(egui::RichText::new("СОВПАВШЕЕ ЗНАЧЕНИЕ").small().strong().color(egui::Color32::from_gray(145)));
+                                            ui.label(egui::RichText::new("ИСТОЧНИК A").small().strong().color(egui::Color32::from_gray(145)));
+                                            ui.label(egui::RichText::new("ИСТОЧНИК B").small().strong().color(egui::Color32::from_gray(145)));
+                                            ui.end_row();
+                                            for (index, row) in self.match_preview.iter().enumerate() {
+                                                let left_name = self.sources.iter().find(|source| source.id == row.left_source)
+                                                    .map(|source| source.name.as_str()).unwrap_or("Источник недоступен");
+                                                let right_name = self.sources.iter().find(|source| source.id == row.right_source)
+                                                    .map(|source| source.name.as_str()).unwrap_or("Источник недоступен");
+                                                ui.label(egui::RichText::new(format!("{}", self.result_page * 100 + index + 1))
+                                                    .small().color(egui::Color32::from_gray(135)));
+                                                ui.label(egui::RichText::new(&row.value).monospace().size(14.0)
+                                                    .color(egui::Color32::from_rgb(220, 232, 246)));
+                                                ui.vertical(|ui| {
+                                                    ui.label(egui::RichText::new(left_name).strong());
+                                                    ui.label(egui::RichText::new(format!("{} · строка {}", row.left_field, row.left_record_no))
+                                                        .small().color(egui::Color32::from_gray(155)));
+                                                    if row.left_raw != row.value {
+                                                        ui.label(egui::RichText::new(format!("Исходное: {}", row.left_raw))
+                                                            .small().color(egui::Color32::from_gray(125)));
+                                                    }
+                                                });
+                                                ui.vertical(|ui| {
+                                                    ui.label(egui::RichText::new(right_name).strong());
+                                                    ui.label(egui::RichText::new(format!("{} · строка {}", row.right_field, row.right_record_no))
+                                                        .small().color(egui::Color32::from_gray(155)));
+                                                    if row.right_raw != row.value {
+                                                        ui.label(egui::RichText::new(format!("Исходное: {}", row.right_raw))
+                                                            .small().color(egui::Color32::from_gray(125)));
+                                                    }
+                                                });
+                                                ui.end_row();
+                                            }
+                                        });
                                 });
                             }
                         });
