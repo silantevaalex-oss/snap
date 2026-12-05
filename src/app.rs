@@ -197,7 +197,6 @@ impl SnapshotApp{
                 for id in &ids { if !db.source_exists(*id)? { anyhow::bail!("источник #{id} не существует"); } }
                 let details = format!("sources={}", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","));
                 let operation_id = db.start_operation("multi-source matching", &details)?;
-                let started = Instant::now();
                 let handle = db.conn.get_interrupt_handle();
                 if let Ok(mut slot) = interrupt.lock() { *slot = Some(handle); }
                 let result = if cancel.load(Ordering::Relaxed) {
@@ -206,11 +205,9 @@ impl SnapshotApp{
                     crate::multi_matching::page_multi_matches(&db.conn, &ids, &query, descending, 100, offset)
                 };
                 if let Ok(mut slot) = interrupt.lock() { *slot = None; }
-                let elapsed = started.elapsed().as_secs_f64();
                 match &result {
                     Ok((count, _)) => {
                         let _ = db.finish_operation(operation_id, "completed", Some(*count), None);
-                        let _ = elapsed;
                     }
                     Err(error) => {
                         let cancelled = cancel.load(Ordering::Relaxed) || error.to_string().to_ascii_lowercase().contains("interrupt") || error.to_string().contains("cancelled");
@@ -951,11 +948,9 @@ impl eframe::App for SnapshotApp{
                                         for id in &ids { if !db.source_exists(*id)? { anyhow::bail!("источник #{id} не существует"); } }
                                         let details = format!("sources={}", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","));
                                         let operation_id = db.start_operation("all-pairs comparison", &details)?;
-                                        let started = Instant::now();
                                         let comparison = crate::multi_matching::count_all_pairs_parallel_controlled(&path,&ids,4,&cancel,|done,total|{
                                             if let Ok(mut state)=progress.lock(){*state=(done,total);}
                                         });
-                                        let elapsed = started.elapsed().as_secs_f64();
                                         match &comparison {
                                             Ok(rows) => { let _ = db.finish_operation(operation_id,"completed",Some(rows.len() as u64),None); }
                                             Err(error) => {
@@ -963,7 +958,6 @@ impl eframe::App for SnapshotApp{
                                                 let _ = db.finish_operation(operation_id,if cancelled {"cancelled"} else {"failed"},None,Some(&error.to_string()));
                                             }
                                         }
-                                        let _ = elapsed;
                                         comparison
                                     })().map_err(|e|e.to_string());
                                     let _=tx.send(result);
