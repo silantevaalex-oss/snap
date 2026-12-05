@@ -1410,7 +1410,22 @@ impl eframe::App for SnapshotApp{
                         let stats = self.import_stats.lock().ok().map(|s| s.clone()).unwrap_or_default();
                         let elapsed = self.import_started.map(|t| t.elapsed().as_secs_f64().max(0.001)).unwrap_or(0.0);
                         let speed = if elapsed > 0.0 { stats.bytes_read as f64 / 1048576.0 / elapsed } else { 0.0 };
+                        let records_per_second = if elapsed > 0.0 { stats.records_read as f64 / elapsed } else { 0.0 };
                         let progress = if stats.bytes_total > 0 { (stats.bytes_read as f32 / stats.bytes_total as f32).clamp(0.0,1.0) } else { 0.0 };
+                        let eta = if stats.finished {
+                            "готово".to_string()
+                        } else if speed > 0.0 && stats.bytes_total > stats.bytes_read {
+                            let seconds = ((stats.bytes_total - stats.bytes_read) as f64 / (speed * 1048576.0)) as u64;
+                            if seconds >= 3600 {
+                                format!("~{} ч {} мин", seconds / 3600, (seconds % 3600) / 60)
+                            } else if seconds >= 60 {
+                                format!("~{} мин {} с", seconds / 60, seconds % 60)
+                            } else {
+                                format!("~{} с", seconds)
+                            }
+                        } else {
+                            "рассчитывается…".to_string()
+                        };
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             if !self.file_path.trim().is_empty() {
                                 let selected = PathBuf::from(self.file_path.trim());
@@ -1421,6 +1436,9 @@ impl eframe::App for SnapshotApp{
                                 if self.import_rx.is_some() && ui.button("Отменить импорт").clicked() { self.import_cancel.store(true,Ordering::Relaxed); }
                             });
                             ui.add(egui::ProgressBar::new(progress).show_percentage());
+                            ui.label(egui::RichText::new(format!(
+                                "Осталось: {eta} · обработка: {records_per_second:.0} строк/с"
+                            )).small().color(egui::Color32::from_gray(165)));
                             ui.columns(4, |cols| {
                                 let values = [("ПРОЧИТАНО",format!("{:.1} MiB",stats.bytes_read as f64/1048576.0)),
                                     ("СКОРОСТЬ",format!("{speed:.2} MiB/s")),("СТРОК",stats.records_read.to_string()),
