@@ -1,0 +1,120 @@
+name: Snapshot Windows CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [snapshot-2.0-hardening]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: snapshot-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Generate Cargo.lock
+        shell: pwsh
+        run: |
+          cargo generate-lockfile
+          if (-not (Test-Path Cargo.lock)) { throw 'Cargo.lock was not generated' }
+          if ('${{ github.event_name }}' -ne 'pull_request') {
+            git add Cargo.lock
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git diff --cached --quiet
+            if ($LASTEXITCODE -ne 0) {
+              git commit -m 'Lock reproducible Rust dependencies'
+              git push origin HEAD:${{ github.ref_name }}
+            }
+          }
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Format Rust workspace
+        run: cargo fmt --all
+
+      - name: Check patch whitespace
+        run: git diff --check
+
+      - name: Compile tests
+        run: cargo test --locked --all-targets --no-run
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Release build
+        run: cargo build --locked --release
+
+      - name: Run executable matching self-test
+        run: target/release/snapshot.exe --test-matching
+
+      - name: Benchmark smoke tests
+        if: success()
+        shell: pwsh
+        env:
+          SNAPSHOT_BENCH_ROWS: 10000
+          SNAPSHOT_BENCH_DIR: ${{ runner.temp }}/snapshot-bench
+        run: |
+          cargo bench --locked --bench import_bench
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo bench --locked --bench matching_bench
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo bench --locked --bench system_load_bench
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build offline dependency kit
+        if: success()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .cargo, dist/offline | Out-Null
+          cmd /c "cargo vendor --locked vendor > .cargo\config.toml"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path vendor)) { throw 'Cargo vendor directory was not created' }
+          Compress-Archive -Path Cargo.lock,vendor,.cargo\config.toml -DestinationPath dist/offline/snapshot-offline-deps.zip -CompressionLevel Optimal
+          if (-not (Test-Path dist/offline/snapshot-offline-deps.zip)) { throw 'Offline dependency ZIP was not created' }
+
+      - name: Package CI executable
+        if: success()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/ci | Out-Null
+          Copy-Item target/release/snapshot.exe dist/ci/snapshot.exe
+          Get-FileHash dist/ci/snapshot.exe -Algorithm SHA256 |
+            Format-List | Out-File dist/ci/SHA256SUMS.txt -Encoding utf8
+
+      - name: Upload offline dependency kit
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-offline-dependencies
+          path: dist/offline/snapshot-offline-deps.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload verified build
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-windows-x64-ci
+          path: dist/ci/*
+          if-no-files-found: error
+          retention-days: 14

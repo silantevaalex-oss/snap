@@ -1,11 +1,29 @@
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::{model::SourceInfo, normalize::normalize_value};
 
 pub struct Database {
     pub conn: Connection,
+    data_dir: PathBuf,
+}
+
+fn normalized_path_key(path: &Path) -> String {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
+    let normalized = if let Ok(path) = std::fs::canonicalize(&absolute) {
+        path
+    } else {
+        let parent = absolute.parent().unwrap_or(Path::new("."));
+        let parent = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+        let file_name = absolute.file_name().unwrap_or_else(|| std::ffi::OsStr::new(""));
+        parent.join(file_name)
+    };
+    normalized.to_string_lossy().replace('/', "\\").to_lowercase()
 }
 
 impl Database {
@@ -18,7 +36,7 @@ impl Database {
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=NORMAL;
-             PRAGMA temp_store=MEMORY;
+             PRAGMA temp_store=FILE;
              PRAGMA foreign_keys=ON;
              PRAGMA cache_size=-65536;
              CREATE TABLE IF NOT EXISTS sources(
@@ -34,11 +52,9 @@ impl Database {
                value TEXT NOT NULL,
                raw_value TEXT NOT NULL,
                record_no INTEGER NOT NULL,
-               field_name TEXT NOT NULL DEFAULT '',
-               UNIQUE(source_id, value, record_no)
+               field_name TEXT NOT NULL DEFAULT ''
              );
              CREATE INDEX IF NOT EXISTS idx_records_value ON records(value);
-             CREATE INDEX IF NOT EXISTS idx_records_source_value ON records(source_id, value);
              CREATE TABLE IF NOT EXISTS import_errors(
                id INTEGER PRIMARY KEY,
                source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
@@ -49,14 +65,125 @@ impl Database {
                source_id INTEGER PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
                record_no INTEGER NOT NULL,
                byte_offset INTEGER NOT NULL DEFAULT 0
-             );"
+             );
+             CREATE TABLE IF NOT EXISTS operation_journal(
+               id INTEGER PRIMARY KEY,
+               kind TEXT NOT NULL,
+               details TEXT NOT NULL DEFAULT '',
+               status TEXT NOT NULL,
+               started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now')),
+               finished_at TEXT,
+               result_count INTEGER,
+               error TEXT
+             );
+             CREATE INDEX IF NOT EXISTS idx_operation_journal_started
+               ON operation_journal(id DESC);"
         )?;
-        Ok(Self { conn })
+        let schema_version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if schema_version < 2 {
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 DELETE FROM records
+                   WHERE id NOT IN (SELECT MIN(id) FROM records GROUP BY source_id, value);
+                 CREATE UNIQUE INDEX IF NOT EXISTS uq_records_source_value ON records(source_id, value);
+                 UPDATE sources SET record_count = (
+                   SELECT COUNT(*) FROM records WHERE records.source_id = sources.id
+                 );
+                 PRAGMA user_version=2;
+                 COMMIT;"
+            )?;
+        }
+        if schema_version < 3 {
+            conn.execute_batch(
+                "ALTER TABLE sources ADD COLUMN content_sha256 TEXT;
+                 ALTER TABLE sources ADD COLUMN status TEXT NOT NULL DEFAULT 'pending';
+                 CREATE UNIQUE INDEX IF NOT EXISTS uq_sources_content_sha256
+                   ON sources(content_sha256) WHERE content_sha256 IS NOT NULL;
+                 PRAGMA user_version=3;"
+            )?;
+        }
+        if schema_version < 4 {
+            conn.execute_batch(
+                "DELETE FROM import_errors
+                   WHERE id NOT IN (
+                     SELECT MIN(id) FROM import_errors GROUP BY source_id,record_no,message
+                   );
+                 CREATE UNIQUE INDEX IF NOT EXISTS uq_import_errors_source_record_message
+                   ON import_errors(source_id,record_no,message);
+                 PRAGMA user_version=4;"
+            )?;
+        }
+        // The unique (source_id, value) index already serves source-scoped
+        // lookups; the older non-unique duplicate index only wastes disk.
+        conn.execute_batch("DROP INDEX IF EXISTS idx_records_source_value;")?;
+        Ok(Self { conn, data_dir: path.parent().unwrap_or(Path::new(".")).to_path_buf() })
+    }
+
+    /// Return free bytes on the volume that stores the SQLite database.
+    pub fn available_data_space(&self) -> Result<u64> {
+        Ok(fs2::available_space(&self.data_dir)?)
+    }
+
+    pub fn delete_source(&mut self, source_id: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM sources WHERE id=?1", [source_id])?;
+        Ok(())
     }
 
     pub fn create_source(&mut self, name: &str, path: &str) -> Result<i64> {
-        self.conn.execute("INSERT INTO sources(name,path) VALUES(?1,?2)", params![name,path])?;
+        self.create_source_fingerprinted(name, path, None)
+    }
+
+    /// Register a source using both canonical path and a streaming content fingerprint.
+    /// The fingerprint is unique across paths, preventing accidental re-imports
+    /// of renamed or copied datasets.
+    pub fn create_source_fingerprinted(
+        &mut self,
+        name: &str,
+        path: &str,
+        fingerprint: Option<&str>,
+    ) -> Result<i64> {
+        let candidate_key = normalized_path_key(Path::new(path));
+        {
+            let mut statement = self.conn.prepare(
+                "SELECT id,path,content_sha256,status FROM sources"
+            )?;
+            let rows = statement.query_map([], |row| Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+            )))?;
+            for row in rows {
+                let (id, existing_path, existing_hash, status) = row?;
+                let same_path = normalized_path_key(Path::new(&existing_path)) == candidate_key;
+                let same_content = fingerprint.is_some() && existing_hash.as_deref() == fingerprint;
+                if same_path {
+                    if same_content && status != "completed" {
+                        // Replaying the same source from byte zero is safe for
+                        // plain and GZIP inputs: committed rows are ignored by
+                        // the unique source/value index, and errors are unique.
+                        return Ok(id);
+                    }
+                    anyhow::bail!("этот путь уже зарегистрирован; для изменения набора удалите прежний источник");
+                }
+                if same_content {
+                    anyhow::bail!("файл с идентичным содержимым уже зарегистрирован под другим путём");
+                }
+            }
+        }
+        self.conn.execute(
+            "INSERT INTO sources(name,path,content_sha256,status) VALUES(?1,?2,?3,'running')",
+            params![name,path,fingerprint],
+        )?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn set_source_status(&mut self, source_id: i64, status: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE sources SET status=?1 WHERE id=?2",
+            params![status,source_id],
+        )?;
+        Ok(())
     }
 
     pub fn insert_batch(&mut self, source_id: i64, rows: &[(String,String,u64,String)]) -> Result<(u64,u64)> {
@@ -69,26 +196,31 @@ impl Database {
                  VALUES(?1,?2,?3,?4,?5)"
             )?;
             for (value, raw, record_no, field) in rows {
-                let changed = stmt.execute(params![source_id,value,raw,*record_no as i64,field])?;
+                let record_no = i64::try_from(*record_no)
+                    .context("record number exceeds SQLite INTEGER range")?;
+                let changed = stmt.execute(params![source_id,value,raw,record_no,field])?;
                 if changed == 1 { inserted += 1 } else { duplicates += 1 }
             }
         }
         let last = rows.last().map(|r| r.2).unwrap_or(0);
+        let last = i64::try_from(last).context("checkpoint record number exceeds SQLite INTEGER range")?;
+        let inserted_i64 = i64::try_from(inserted).context("insert count exceeds SQLite INTEGER range")?;
         tx.execute(
             "INSERT INTO checkpoints(source_id,record_no,byte_offset) VALUES(?1,?2,0)
              ON CONFLICT(source_id) DO UPDATE SET record_no=excluded.record_no",
-            params![source_id,last as i64]
+            params![source_id,last]
         )?;
         tx.execute("UPDATE sources SET record_count=record_count+?1 WHERE id=?2",
-                   params![inserted as i64,source_id])?;
+                   params![inserted_i64,source_id])?;
         tx.commit()?;
         Ok((inserted,duplicates))
     }
 
     pub fn add_error(&mut self, source_id: i64, record_no: u64, message: &str) -> Result<()> {
+        let record_no = i64::try_from(record_no).context("error record number exceeds SQLite INTEGER range")?;
         self.conn.execute(
-            "INSERT INTO import_errors(source_id,record_no,message) VALUES(?1,?2,?3)",
-            params![source_id,record_no as i64,&message.chars().take(500).collect::<String>()]
+            "INSERT OR IGNORE INTO import_errors(source_id,record_no,message) VALUES(?1,?2,?3)",
+            params![source_id,record_no,&message.chars().take(500).collect::<String>()]
         )?;
         Ok(())
     }
@@ -103,14 +235,162 @@ impl Database {
         Ok(self.conn.query_row("SELECT 1 FROM sources WHERE id=?1", [id], |_| Ok(())).optional()?.is_some())
     }
 
+    /// Persist the start of a user-visible operation in the local database.
+    pub fn start_operation(&self, kind: &str, details: &str) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO operation_journal(kind,details,status) VALUES(?1,?2,'running')",
+            params![kind, details.chars().take(1000).collect::<String>()],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Finalize a journal entry. Status is one of completed, cancelled, or failed.
+    pub fn finish_operation(
+        &self,
+        operation_id: i64,
+        status: &str,
+        result_count: Option<u64>,
+        error: Option<&str>,
+    ) -> Result<()> {
+        let count = result_count.map(i64::try_from).transpose()
+            .context("operation result count exceeds SQLite INTEGER range")?;
+        self.conn.execute(
+            "UPDATE operation_journal
+             SET status=?1, finished_at=strftime('%Y-%m-%d %H:%M:%f','now'), result_count=?2, error=?3
+             WHERE id=?4",
+            params![status, count, error.map(|value| value.chars().take(1000).collect::<String>()), operation_id],
+        )?;
+        Ok(())
+    }
+
+    /// Return recent operation history, newest first.
+    pub fn recent_operations(&self, limit: u32) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id,kind,details,status,started_at,finished_at,result_count,error,
+                    CASE WHEN finished_at IS NULL THEN NULL
+                         ELSE MAX(0,(julianday(finished_at)-julianday(started_at))*86400000) END
+             FROM operation_journal ORDER BY id DESC LIMIT ?1"
+        )?;
+        let rows = stmt.query_map([limit.min(1000)], |row| {
+            let id: i64 = row.get(0)?;
+            let kind: String = row.get(1)?;
+            let details: String = row.get(2)?;
+            let status: String = row.get(3)?;
+            let started: String = row.get(4)?;
+            let finished: Option<String> = row.get(5)?;
+            let count: Option<i64> = row.get(6)?;
+            let error: Option<String> = row.get(7)?;
+            let duration_ms: Option<f64> = row.get(8)?;
+            Ok(format!(
+                "#{id} · {kind} · {status} · {started}{}{}{}{}",
+                finished.map(|value| format!(" → {value}")).unwrap_or_default(),
+                duration_ms.map(|value| format!(" · {:.0} мс", value)).unwrap_or_default(),
+                count.map(|value| format!(" · результат: {value}")).unwrap_or_default(),
+                if details.is_empty() { String::new() } else { format!(" · {details}") },
+            ) + &error.map(|value| format!(" · ошибка: {value}")).unwrap_or_default())
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Prevent result exports from truncating any file already registered as an input source.
+    pub fn is_source_path(&self, path: &Path) -> Result<bool> {
+        let target = normalized_path_key(path);
+        let mut stmt = self.conn.prepare("SELECT path FROM sources")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        for source_path in rows {
+            let source_path = source_path?;
+            if normalized_path_key(Path::new(source_path.as_str())) == target {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn recent_errors(&self, limit: usize) -> Result<Vec<(String, i64, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT s.name,e.record_no,e.message FROM import_errors e
+             JOIN sources s ON s.id=e.source_id ORDER BY e.id DESC LIMIT ?1"
+        )?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = stmt.query_map([limit], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     pub fn optimize(&self) -> Result<()> {
         self.conn.execute_batch("PRAGMA optimize;")?;
         Ok(())
     }
 
+    #[doc(hidden)]
     pub fn add_one_for_test(&mut self, source_id:i64, value:&str, no:u64) -> Result<()> {
-        let norm = normalize_value(value).unwrap();
+        let norm = normalize_value(value)
+            .ok_or_else(|| anyhow::anyhow!("invalid fixture value"))?;
         self.insert_batch(source_id, &[(norm,value.to_string(),no,"test".into())])?;
         Ok(())
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operation_journal_persists_start_and_completion() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+        let id = db.start_operation("multi-source", "sources=1,2,3").unwrap();
+        db.finish_operation(id, "completed", Some(42), None).unwrap();
+        let entries = db.recent_operations(10).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].contains("multi-source"));
+        assert!(entries[0].contains("completed"));
+        assert!(entries[0].contains("42"));
+        assert!(entries[0].contains("sources=1,2,3"));
+    }
+
+    #[test]
+    fn identical_content_fingerprint_is_rejected_across_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("snapshot.sqlite");
+        let mut db = Database::open(&db_path).unwrap();
+        db.create_source_fingerprinted("first", "D:\\data\\first.txt", Some("same-sha256")).unwrap();
+        let error = db.create_source_fingerprinted("copy", "D:\\data\\copy.txt", Some("same-sha256")).unwrap_err();
+        assert!(error.to_string().contains("идентичным содержимым"));
+        assert_eq!(db.sources().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn interrupted_source_can_be_reopened_for_idempotent_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("snapshot.sqlite");
+        let mut db = Database::open(&db_path).unwrap();
+        let source = dir.path().join("addresses.txt");
+        let path = source.to_string_lossy().to_string();
+        let first = db.create_source_fingerprinted("source", &path, Some("stable-hash")).unwrap();
+        db.add_one_for_test(first, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT", 1).unwrap();
+        db.set_source_status(first, "paused").unwrap();
+
+        let resumed = db.create_source_fingerprinted("source", &path, Some("stable-hash")).unwrap();
+        assert_eq!(first, resumed);
+        db.add_one_for_test(resumed, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT", 1).unwrap();
+        assert_eq!(db.sources().unwrap()[0].record_count, 1);
+    }
+
+    #[test]
+    fn duplicate_source_path_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("snapshot.sqlite");
+        let input_path = dir.path().join("addresses.txt");
+        std::fs::write(&input_path, "fixture").unwrap();
+        let canonical = std::fs::canonicalize(&input_path).unwrap();
+        let path = canonical.to_string_lossy().to_string();
+        let alias = input_path.parent().unwrap().join(".").join("addresses.txt");
+        let alias = alias.to_string_lossy().to_string();
+        let mut db = Database::open(&db_path).unwrap();
+        db.create_source("first", &path).unwrap();
+        let error = db.create_source("second", &alias).unwrap_err();
+        assert!(error.to_string().contains("уже зарегистрирован"));
+        assert_eq!(db.sources().unwrap().len(), 1);
     }
 }

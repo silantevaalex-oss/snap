@@ -1,8 +1,8 @@
 use eframe::egui;
-use std::{path::PathBuf, sync::{Arc,Mutex}, thread};
-use crossbeam_channel::{bounded,Receiver};
+use std::{path::PathBuf, sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}}, thread, time::Instant};
+use crossbeam_channel::{bounded,Receiver,TryRecvError};
 
-use crate::{database::Database, importer, matching, model::{ImportStats,SourceInfo}};
+use crate::{database::Database, discovery::{discover_known_sources, DiscoveredFile}, importer, matching, diagnostics, model::{ImportStats,SourceInfo,MatchRow,MultiMatchRow}, resources::ResourceSettings};
 
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Page{Overview,Import,Matching,Results,Monitoring,Journal,Settings}
@@ -14,6 +14,15 @@ impl Page{
     ]}
 }
 
+type StartupResult = Result<(Database, Vec<DiscoveredFile>), String>;
+type ImportResult = Result<(Result<(ImportStats, String), String>, Database), String>;
+type DiagnosticResult = Result<(String, bool, String), String>;
+type MatchPageResult = Result<(u64, Vec<MatchRow>), String>;
+type MultiPageResult = Result<(u64, Vec<MultiMatchRow>), String>;
+type AllPairsResult = Result<Vec<(i64, i64, u64)>, String>;
+type WarmResult = Result<u64, String>;
+type TextResult = Result<String, String>;
+
 pub struct SnapshotApp{
     page:Page,
     data_dir:String,
@@ -21,130 +30,1342 @@ pub struct SnapshotApp{
     source_name:String,
     db:Option<Database>,
     sources:Vec<SourceInfo>,
+    discovered_files:Vec<DiscoveredFile>,
     left_id:String,
     right_id:String,
     match_count:Option<u64>,
     status:String,
-    import_rx:Option<Receiver<Result<ImportStats,String>>>,
+    startup_rx:Option<Receiver<StartupResult>>,
+    import_rx:Option<Receiver<ImportResult>>,
+    diagnostic_rx:Option<Receiver<DiagnosticResult>>,
+    diagnostic_passed:bool,
+    match_rx:Option<Receiver<MatchPageResult>>,
+    multi_rx:Option<Receiver<MultiPageResult>>,
+    multi_cancel:Arc<AtomicBool>,
+    multi_interrupt:Arc<Mutex<Option<rusqlite::InterruptHandle>>>,
+    all_pairs_rx:Option<Receiver<AllPairsResult>>,
+    all_pairs_result:Option<Vec<(i64,i64,u64)>>,
+    all_pairs_cancel:Arc<AtomicBool>,
+    all_pairs_progress:Arc<Mutex<(usize,usize)>>,
+    self_test_rx:Option<Receiver<TextResult>>,
+    self_test_status:String,
+    warm_rx:Option<Receiver<WarmResult>>,
+    warm_cancel:Arc<AtomicBool>,
+    warm_progress:Arc<Mutex<(u64,u64)>>,
+    all_pairs_page:usize,
+    multi_selected:Vec<i64>,
+    multi_count:Option<u64>,
+    multi_preview:Vec<MultiMatchRow>,
+    multi_query:String,
+    multi_page:usize,
+    multi_descending:bool,
+    result_page_rx:Option<Receiver<MatchPageResult>>,
+    export_rx:Option<Receiver<TextResult>>,
+    export_cancel:Arc<AtomicBool>,
+    export_progress:Arc<Mutex<(u64,u64)>>,
     import_stats:Arc<Mutex<ImportStats>>,
     export_path:String,
+    diagnostic_report:String,
+    match_preview:Vec<MatchRow>,
+    result_query:String,
+    result_field_filter:String,
+    result_page:usize,
+    result_descending:bool,
+    journal_entries:Vec<String>,
+    import_cancel:Arc<AtomicBool>,
+    import_started:Option<Instant>,
+    resource_settings:ResourceSettings,
+    resource_settings_status:String,
 }
 impl SnapshotApp{
     pub fn new(_cc:&eframe::CreationContext<'_>)->Self{
-        let data_dir=std::env::var("SNAPSHOT_DATA_DIR").unwrap_or_else(|_|"D:\\SnapshotData".into());
+        let settings_path=std::env::current_exe().ok().and_then(|p|p.parent().map(|d|d.join("snapshot.settings")));
+        let configured=settings_path.as_ref().and_then(|p|std::fs::read_to_string(p).ok()).map(|s|s.trim().to_string()).filter(|s|!s.is_empty());
+        let data_dir=std::env::var("SNAPSHOT_DATA_DIR").ok().or(configured).unwrap_or_else(||"D:\\SnapshotData".into());
         let db_path=PathBuf::from(&data_dir).join("snapshot.sqlite");
-        let (db,status)=match Database::open(&db_path){Ok(d)=>(Some(d),"База данных готова".into()),Err(e)=>(None,format!("Ошибка БД: {e}"))};
-        let mut app=Self{page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),db,sources:vec![],
-            left_id:String::new(),right_id:String::new(),match_count:None,status,import_rx:None,
-            import_stats:Arc::new(Mutex::new(ImportStats::default())),export_path:"D:\\SnapshotData\\matches.csv".into()};
-        app.refresh_sources(); app
+        let export_path=PathBuf::from(&data_dir).join("matches.csv").display().to_string();
+        let resource_settings_path=PathBuf::from(&data_dir).join("snapshot.resources.json");
+        let mut resource_settings=std::fs::read_to_string(resource_settings_path).ok().and_then(|json|serde_json::from_str::<ResourceSettings>(&json).ok()).unwrap_or_default();
+        resource_settings.clamp();
+        let (startup_tx,startup_rx)=bounded(1);
+        thread::spawn(move||{
+            let result=Database::open(&db_path)
+                .map(|db|(db,discover_known_sources(std::path::Path::new("D:\\baza")).unwrap_or_default()))
+                .map_err(|error|error.to_string());
+            let _=startup_tx.send(result);
+        });
+        Self{
+            page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
+            db:None,sources:vec![],discovered_files:vec![],startup_rx:Some(startup_rx),
+            left_id:String::new(),right_id:String::new(),match_count:None,
+            status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,multi_cancel:Arc::new(AtomicBool::new(false)),multi_interrupt:Arc::new(Mutex::new(None)),all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),self_test_rx:None,self_test_status:"Не запускался".into(),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
+            import_stats:Arc::new(Mutex::new(ImportStats::default())),
+            export_path,
+            diagnostic_report:String::new(),match_preview:vec![],result_query:String::new(),result_field_filter:String::new(),result_page:0,result_descending:false,journal_entries:vec![],
+            import_cancel:Arc::new(AtomicBool::new(false)),import_started:None,
+            resource_settings,resource_settings_status:"Параметры по умолчанию".into()
+        }
+    }
+    fn refresh_discovery(&mut self){
+        self.discovered_files=discover_known_sources(std::path::Path::new("D:\\baza")).unwrap_or_default();
     }
     fn refresh_sources(&mut self){
-        if let Some(db)=&self.db{if let Ok(s)=db.sources(){self.sources=s;}}
+        match self.db.as_ref() {
+            Some(db) => match db.sources() {
+                Ok(sources) => self.sources = sources,
+                Err(error) => {
+                    self.sources.clear();
+                    self.status = format!("Не удалось обновить список источников: {error}");
+                }
+            },
+            None => self.sources.clear(),
+        }
     }
-    fn start_import(&mut self){
-        let Some(db)=self.db.take() else {self.status="База данных недоступна".into();return};
+    fn change_data_dir(&mut self, path: PathBuf) {
+        if self.import_rx.is_some() || self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.startup_rx.is_some() { self.status="Нельзя менять каталог во время активной операции".into(); return; }
+        if let Err(e)=std::fs::create_dir_all(&path) { self.status=format!("Не удалось создать каталог: {e}"); return; }
+        match Database::open(&path.join("snapshot.sqlite")) {
+            Ok(db) => {
+                self.db=Some(db);
+                self.data_dir=path.display().to_string();
+                self.left_id.clear();
+                self.right_id.clear();
+                self.match_count=None;
+                self.match_preview.clear();
+                self.journal_entries.clear();
+                self.import_stats=Arc::new(Mutex::new(ImportStats::default()));
+                self.import_started=None;
+                self.import_cancel.store(false,Ordering::Relaxed);
+                self.export_path=PathBuf::from(&self.data_dir).join("matches.csv").display().to_string();
+                let resource_path=PathBuf::from(&self.data_dir).join("snapshot.resources.json");
+                self.resource_settings=std::fs::read_to_string(resource_path).ok()
+                    .and_then(|json|serde_json::from_str::<ResourceSettings>(&json).ok()).unwrap_or_default();
+                self.resource_settings.clamp();
+                self.resource_settings_status="Параметры загружены из каталога данных".into();
+                let settings_result = std::env::current_exe()
+                    .ok()
+                    .and_then(|exe| exe.parent().map(|parent| parent.join("snapshot.settings")))
+                    .ok_or_else(|| std::io::Error::other("не удалось определить каталог EXE"))
+                    .and_then(|settings| std::fs::write(settings, &self.data_dir));
+                self.refresh_sources();
+                self.status = match settings_result {
+                    Ok(()) => "Каталог данных изменён; настройка сохранена".into(),
+                    Err(error) => format!("Каталог данных изменён, но настройка не сохранена: {error}"),
+                };
+            }
+            Err(e)=>self.status=format!("Ошибка открытия базы в новом каталоге: {e}"),
+        }
+    }
+    fn request_result_page(&mut self) {
+        if self.result_page_rx.is_some() || self.match_rx.is_some() { return; }
+        let Some((left,right)) = self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok()) else { return; };
+        if left == right { return; }
+        let path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+        let query = self.result_query.clone();
+        let field_filter = self.result_field_filter.clone();
+        let descending = self.result_descending;
+        let offset = self.result_page.saturating_mul(100);
+        let (tx,rx) = bounded(1);
+        self.result_page_rx = Some(rx);
+        self.status = format!("Загрузка страницы {}…", self.result_page + 1);
+        thread::spawn(move || {
+            let result = (|| -> anyhow::Result<(u64,Vec<MatchRow>)> {
+                let db = Database::open(&path)?;
+                matching::page_matches(&db.conn,left,right,&query,&field_filter,descending,100,offset)
+            })().map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+    }
+
+    fn request_multi_page(&mut self) {
+        if self.multi_rx.is_some() || self.multi_selected.len() < 2 { return; }
+        let ids = self.multi_selected.clone();
+        let path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+        let query = self.multi_query.clone();
+        let descending = self.multi_descending;
+        let offset = self.multi_page.saturating_mul(100);
+        let (tx, rx) = bounded(1);
+        self.multi_rx = Some(rx);
+        self.multi_cancel.store(false, Ordering::Relaxed);
+        if let Ok(mut handle) = self.multi_interrupt.lock() { *handle = None; }
+        let cancel = Arc::clone(&self.multi_cancel);
+        let interrupt = Arc::clone(&self.multi_interrupt);
+        self.status = format!("Загрузка страницы {} multi-source…", self.multi_page + 1);
+        thread::spawn(move || {
+            let result = (|| -> anyhow::Result<(u64, Vec<MultiMatchRow>)> {
+                let db = Database::open(&path)?;
+                for id in &ids { if !db.source_exists(*id)? { anyhow::bail!("источник #{id} не существует"); } }
+                let details = format!("sources={}", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","));
+                let operation_id = db.start_operation("multi-source matching", &details)?;
+                let handle = db.conn.get_interrupt_handle();
+                if let Ok(mut slot) = interrupt.lock() { *slot = Some(handle); }
+                let result = if cancel.load(Ordering::Relaxed) {
+                    Err(anyhow::anyhow!("multi-source matching cancelled by user"))
+                } else {
+                    crate::multi_matching::page_multi_matches(&db.conn, &ids, &query, descending, 100, offset)
+                };
+                if let Ok(mut slot) = interrupt.lock() { *slot = None; }
+                match &result {
+                    Ok((count, _)) => {
+                        let _ = db.finish_operation(operation_id, "completed", Some(*count), None);
+                    }
+                    Err(error) => {
+                        let cancelled = cancel.load(Ordering::Relaxed) || error.to_string().to_ascii_lowercase().contains("interrupt") || error.to_string().contains("cancelled");
+                        let status = if cancelled { "cancelled" } else { "failed" };
+                        let _ = db.finish_operation(operation_id, status, None, Some(&error.to_string()));
+                    }
+                }
+                result
+            })().map_err(|error| error.to_string());
+            if let Ok(mut slot) = interrupt.lock() { *slot = None; }
+            let _ = tx.send(result);
+        });
+    }
+
+    fn export_matches_with(&mut self, format: &str) {
+        if self.export_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() || self.all_pairs_rx.is_some() || self.result_page_rx.is_some() {
+            self.status="Дождитесь завершения текущей операции перед экспортом".into();
+            return;
+        }
+        let parsed=self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
+        let Some((left,right))=parsed.filter(|(left,right)|left!=right) else {
+            self.status="Укажите ID двух разных источников".into();
+            return;
+        };
+        let export_base=self.export_path.trim();
+        if export_base.is_empty() {
+            self.status="Укажите путь для файла экспорта".into();
+            return;
+        }
+        let mut path=PathBuf::from(export_base);
+        let extension=match format {"jsonl"=>"jsonl","txt"=>"txt",_=>"csv"};
+        path.set_extension(extension);
         let db_path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
-        let path=PathBuf::from(self.file_path.trim());
-        if !path.is_file(){self.status="Выберите существующий файл".into();self.db=Some(db);return}
-        let name=if self.source_name.trim().is_empty(){path.file_name().unwrap_or_default().to_string_lossy().to_string()}else{self.source_name.clone()};
-        let (tx,rx)=bounded(1); self.import_rx=Some(rx); self.status="Импорт выполняется в фоновом потоке".into();
+        let format=format.to_string();
+        let (tx,rx)=bounded(1);
+        self.export_rx=Some(rx);
+        self.status=format!("Подготовка экспорта {format}…");
         thread::spawn(move||{
-            drop(db);
-            let result=Database::open(&db_path).and_then(|mut d|importer::import_file(&mut d,&path,&name))
-                .map_err(|e|e.to_string());
+            let result=(||->anyhow::Result<String>{
+                let db=Database::open(&db_path)?;
+                if !db.source_exists(left)? || !db.source_exists(right)? {
+                    anyhow::bail!("один из указанных ID источников не существует");
+                }
+                if let Some(parent)=path.parent().filter(|p|!p.as_os_str().is_empty()) {
+                    std::fs::create_dir_all(parent)?;
+                }
+                if db.is_source_path(&path)? {
+                    anyhow::bail!("нельзя экспортировать поверх зарегистрированного исходного файла");
+                }
+                if path.exists() {
+                    anyhow::bail!("файл уже существует; укажите новый путь");
+                }
+                let exported=match format.as_str() {
+                    "jsonl"=>matching::export_matches_jsonl(&db.conn,left,right,&path)?,
+                    "txt"=>matching::export_matches_txt(&db.conn,left,right,&path)?,
+                    _=>matching::export_matches(&db.conn,left,right,&path)?,
+                };
+                Ok(format!("Экспортировано {format}: {exported} · {}",path.display()))
+            })().map_err(|error|error.to_string());
             let _=tx.send(result);
+        });
+    }
+    fn start_matching_self_test(&mut self) {
+        if self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some() {
+            self.status = "Дождитесь завершения текущей операции".into();
+            return;
+        }
+        let (tx, rx) = bounded(1);
+        self.self_test_rx = Some(rx);
+        self.self_test_status = "Выполняется проверка…".into();
+        self.status = "Самопроверка механизма сопоставления выполняется в отдельной временной базе…".into();
+        thread::spawn(move || {
+            let result = crate::self_test::run_matching_self_test()
+                .map(|_| "PASS · 3 проверки пройдены: точное совпадение, источники и порядок".to_string())
+                .map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+    }
+
+    fn recover_database_async(&mut self, reason: &str) {
+        let path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+        let (tx, rx) = bounded(1);
+        self.startup_rx = Some(rx);
+        self.status = format!("{reason}; восстановление подключения к базе…");
+        thread::spawn(move || {
+            let result = Database::open(&path)
+                .map(|db| (db, discover_known_sources(std::path::Path::new("D:\\baza")).unwrap_or_default()))
+                .map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+    }
+
+    fn start_diagnostics(&mut self) {
+        if self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() {
+            self.status = "Дождитесь завершения текущей операции".into();
+            return;
+        }
+        let selected = PathBuf::from(self.file_path.trim());
+        if !selected.is_file() {
+            self.status = "Выберите существующий файл".into();
+            return;
+        }
+        let path = match std::fs::canonicalize(&selected) {
+            Ok(path) => path,
+            Err(error) => { self.status = format!("Не удалось определить путь: {error}"); return; }
+        };
+        let name = path.file_name().and_then(|v| v.to_str()).unwrap_or("").to_ascii_lowercase();
+        let logical = name.strip_suffix(".gz").unwrap_or(&name);
+        if ![".csv", ".tsv", ".jsonl", ".ndjson", ".txt", ".hex"].iter().any(|ext| logical.ends_with(ext)) {
+            self.status = "Формат файла не поддерживается".into();
+            return;
+        }
+        self.diagnostic_passed = false;
+        self.diagnostic_report.clear();
+        let (tx, rx) = bounded(1);
+        self.diagnostic_rx = Some(rx);
+        self.status = "Проверка структуры и выборки файла…".into();
+        let inspected_path = path.display().to_string();
+        thread::spawn(move || {
+            let result = diagnostics::inspect_file(&path).map(|d| {
+                let supported = d.valid_address_samples > 0
+                    && (d.detected_format.starts_with("JSONL") || d.detected_format.starts_with("CSV")
+                        || d.detected_format.starts_with("TSV") || d.detected_format.starts_with("TXT"))
+                    || d.opaque20_samples > 0 && d.detected_format.starts_with("HEX");
+                let report = format!(
+                    "Формат: {}\nУверенность: {}\nРазмер: {} байт\nGZIP: {}\nПроба ограничена: {}\nUTF-8: {}\nРазделитель: {}\nЗаголовки: {}\nСтрок образца: {}\nВалидные адреса: {}\nOpaque20: {}\nОшибки образца: {}\n{}",
+                    d.detected_format, d.confidence, d.physical_bytes, d.gzip, d.sample_truncated, d.utf8_valid,
+                    d.delimiter, d.headers.join(", "), d.sample_rows, d.valid_address_samples,
+                    d.opaque20_samples, d.invalid_samples, d.notes.join("; ")
+                );
+                (report, supported, inspected_path)
+            }).map_err(|error| error.to_string());
+            let _ = tx.send(result);
+        });
+    }
+
+    fn start_import(&mut self){
+        if self.diagnostic_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.export_rx.is_some() {
+            self.status="Дождитесь завершения сопоставления или экспорта".into();
+            return;
+        }
+        let path=PathBuf::from(self.file_path.trim());
+        if !path.is_file(){
+            self.status="Выберите существующий файл".into();
+            return;
+        }
+        let path = match std::fs::canonicalize(&path) {
+            Ok(path) => path,
+            Err(error) => {
+                self.status=format!("Не удалось определить полный путь входного файла: {error}");
+                return;
+            }
+        };
+        let file_name=path.file_name().and_then(|name|name.to_str()).unwrap_or("").to_ascii_lowercase();
+        let logical_name=file_name.strip_suffix(".gz").unwrap_or(&file_name);
+        let supported_extension=[".csv",".tsv",".jsonl",".ndjson",".txt",".hex"]
+            .iter().any(|extension|logical_name.ends_with(*extension));
+        if !supported_extension {
+            self.status="Импорт заблокирован: расширение файла не поддерживается".into();
+            return;
+        }
+
+        if !self.diagnostic_passed {
+            self.status = "Сначала выполните проверку формата и просмотрите её результат".into();
+            return;
+        }
+        let diagnostic_report = self.diagnostic_report.clone();
+        let Some(db)=self.db.take() else {self.status="База данных недоступна".into();return};
+        let input_size=std::fs::metadata(&path).map(|m|m.len()).unwrap_or(0);
+        let compressed=path.file_name().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase().ends_with(".gz");
+        let required=if compressed {1024u64*1024*1024} else {input_size.saturating_mul(3).saturating_add(512u64*1024*1024)};
+        let available=fs2::available_space(PathBuf::from(&self.data_dir).as_path()).unwrap_or(0);
+        if available<required {
+            self.status=format!("Недостаточно места на диске: свободно {} MiB, предварительно требуется {} MiB",available/1024/1024,required/1024/1024);
+            self.db=Some(db);
+            return;
+        }
+        let name=if self.source_name.trim().is_empty(){
+            path.file_name().map(|name|name.to_string_lossy().into_owned()).unwrap_or_else(||"import".into())
+        }else{self.source_name.clone()};
+        let (tx,rx)=bounded(1);
+        self.import_rx=Some(rx);        self.import_stats=Arc::new(Mutex::new(ImportStats::default()));
+        let progress=Arc::clone(&self.import_stats);
+        self.import_cancel.store(false,Ordering::Relaxed);
+        self.import_started=Some(Instant::now());
+        let cancel=Arc::clone(&self.import_cancel);
+        let limits=self.resource_settings.clone();
+        importer::set_resource_limits(limits.batch_rows,limits.queue_batches,limits.memory_limit_mib,limits.disk_reserve_mib,limits.cpu_percent);
+        self.status="Импорт выполняется в фоновом потоке".into();
+        thread::spawn(move||{
+            // Move the already-open connection into the worker. Reopening the
+            // same database here added latency and another failure point.
+            let mut database = db;
+            let result = (|| -> anyhow::Result<(ImportStats,String)> {
+                let stats = importer::import_file_with_progress(&mut database,&path,&name,progress,cancel)?;
+                Ok((stats,diagnostic_report))
+            })().map_err(|error|error.to_string());
+            let _=tx.send(Ok((result,database)));
         });
     }
 }
 impl eframe::App for SnapshotApp{
-    fn update(&mut self,ctx:&egui::Context,_frame:&mut eframe::Frame){
-        if let Some(rx)=&self.import_rx{
-            if let Ok(result)=rx.try_recv(){
-                self.status=match result{Ok(s)=>format!("Импорт завершён: прочитано {}, добавлено {}, дубликатов {}, ошибок {}",s.records_read,s.records_inserted,s.duplicates,s.errors),Err(e)=>format!("Ошибка импорта: {e}")};
-                self.import_rx=None;
-                if let Ok(db)=Database::open(&PathBuf::from(&self.data_dir).join("snapshot.sqlite")){self.db=Some(db);}
+    fn ui(&mut self,ui:&mut egui::Ui,_frame:&mut eframe::Frame){
+        let ctx = ui.ctx().clone();
+        let startup_poll=self.startup_rx.as_ref().map(|rx|rx.try_recv());
+        match startup_poll {
+            Some(Ok(Ok((db,files))))=>{
+                self.db=Some(db);
+                self.discovered_files=files;
+                self.startup_rx=None;
                 self.refresh_sources();
-            }else{ctx.request_repaint_after(std::time::Duration::from_millis(300));}
+                self.status="Snapshot готов к работе".into();
+            }
+            Some(Ok(Err(error)))=>{
+                self.startup_rx=None;
+                self.status=format!("Не удалось подготовить Snapshot: {error}");
+            }
+            Some(Err(TryRecvError::Disconnected))=>{
+                self.startup_rx=None;
+                self.status="Поток запуска завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None=>{}
         }
-        egui::TopBottomPanel::top("top").show(ctx,|ui|{
-            ui.horizontal(|ui|{
-                ui.heading("Snapshot");
+        let diagnostic_poll = self.diagnostic_rx.as_ref().map(|rx| rx.try_recv());
+        match diagnostic_poll {
+            Some(Ok(Ok((report, supported, inspected_path)))) => {
+                let current_path = std::fs::canonicalize(self.file_path.trim())
+                    .map(|path| path.display().to_string()).unwrap_or_default();
+                let same_file = current_path == inspected_path;
+                self.diagnostic_report = report;
+                self.diagnostic_passed = supported && same_file;
+                self.diagnostic_rx = None;
+                self.status = if self.diagnostic_passed {
+                    "Проверка пройдена. Просмотрите отчёт и подтвердите импорт.".into()
+                } else if !same_file {
+                    "Путь к файлу изменился во время проверки. Запустите диагностику повторно.".into()
+                } else {
+                    "Формат или адресные поля не подтверждены; импорт заблокирован.".into()
+                };
+            }
+            Some(Ok(Err(error))) => {
+                self.diagnostic_rx = None;
+                self.diagnostic_passed = false;
+                self.status = format!("Ошибка диагностики: {error}");
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.diagnostic_rx = None;
+                self.diagnostic_passed = false;
+                self.status = "Поток диагностики завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None => {}
+        }
+        let match_poll=self.match_rx.as_ref().map(|rx|rx.try_recv());
+        match match_poll {
+            Some(Ok(Ok((count,rows))))=>{
+                self.match_count=Some(count);
+                self.match_preview=rows;
+                self.result_page=0;
+                self.result_query.clear();
+                self.result_descending=false;
+                self.match_rx=None;
+                self.status=format!("Сопоставление завершено · найдено {count} точных совпадений");
+            }
+            Some(Ok(Err(error)))=>{
+                self.match_rx=None;
+                self.match_count=None;
+                self.match_preview.clear();
+                self.status=format!("Ошибка сопоставления: {error}");
+            }
+            Some(Err(TryRecvError::Disconnected))=>{
+                self.match_rx=None;
+                self.status="Поток сопоставления завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None=>{}
+        }
+        let multi_poll=self.multi_rx.as_ref().map(|rx|rx.try_recv());
+        match multi_poll {
+            Some(Ok(Ok((count,rows))))=>{
+                self.multi_count=Some(count);
+                self.multi_preview=rows;
+                self.multi_rx=None;
+                if let Ok(mut handle) = self.multi_interrupt.lock() { *handle = None; }
+                self.status=format!("Multi-source завершён · {count} уникальных пересечений");
+            }
+            Some(Ok(Err(error)))=>{
+                self.multi_rx=None;
+                self.multi_count=None;
+                self.multi_preview.clear();
+                self.status=if self.multi_cancel.load(Ordering::Relaxed) || error.to_ascii_lowercase().contains("interrupt") || error.contains("multi-source matching cancelled by user") { "Сопоставление нескольких источников остановлено".into() } else { format!("Ошибка multi-source: {error}") };
+                if let Ok(mut handle) = self.multi_interrupt.lock() { *handle = None; }
+            }
+            Some(Err(TryRecvError::Disconnected))=>{
+                self.multi_rx=None;
+                if let Ok(mut handle) = self.multi_interrupt.lock() { *handle = None; }
+                self.status="Поток multi-source завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None=>{}
+        }
+        let warm_poll = self.warm_rx.as_ref().map(|rx| rx.try_recv());
+        match warm_poll {
+            Some(Ok(Ok(rows))) => { self.warm_rx = None; self.status = format!("Прогрев индексов завершён · прочитано {rows} значений"); }
+            Some(Ok(Err(error))) => { self.warm_rx = None; self.status = if error.contains("warmup cancelled by user") { "Прогрев индексов отменён".into() } else { format!("Ошибка прогрева индексов: {error}") }; }
+            Some(Err(TryRecvError::Disconnected)) => { self.warm_rx = None; self.status = "Поток прогрева индексов завершился аварийно".into(); }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
+            None => {}
+        }
+        let all_pairs_poll = self.all_pairs_rx.as_ref().map(|rx| rx.try_recv());
+        match all_pairs_poll {
+            Some(Ok(Ok(results))) => {
+                let total = results.len();
+                self.all_pairs_result = Some(results);
+                self.all_pairs_page = 0;
+                self.all_pairs_rx = None;
+                self.status = format!("Сравнение всех пар завершено · {total} пар");
+            }
+            Some(Ok(Err(error))) => {
+                self.all_pairs_rx = None;
+                self.all_pairs_result = None;
+                self.status = if error.contains("all-pairs comparison cancelled by user") { "Сравнение всех пар отменено".into() } else { format!("Ошибка сравнения всех пар: {error}") };
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.all_pairs_rx = None;
+                self.all_pairs_result = None;
+                self.status = "Поток сравнения всех пар завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None => {}
+        }
+        let self_test_poll = self.self_test_rx.as_ref().map(|rx| rx.try_recv());
+        match self_test_poll {
+            Some(Ok(Ok(report))) => {
+                self.self_test_status = report.clone();
+                self.status = format!("Самопроверка завершена · {report}");
+                self.self_test_rx = None;
+            }
+            Some(Ok(Err(error))) => {
+                self.self_test_status = format!("FAIL · {error}");
+                self.status = format!("Самопроверка не пройдена: {error}");
+                self.self_test_rx = None;
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.self_test_status = "FAIL · тестовый поток завершился аварийно".into();
+                self.status = self.self_test_status.clone();
+                self.self_test_rx = None;
+            }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
+            None => {}
+        }
+        let result_page_poll = self.result_page_rx.as_ref().map(|rx| rx.try_recv());
+        match result_page_poll {
+            Some(Ok(Ok((count, rows)))) => {
+                self.match_count = Some(count);
+                self.match_preview = rows;
+                self.result_page_rx = None;
+                self.status = format!("Загружена страница {} результатов", self.result_page + 1);
+            }
+            Some(Ok(Err(error))) => {
+                self.result_page_rx = None;
+                self.status = format!("Ошибка загрузки результатов: {error}");
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.result_page_rx = None;
+                self.status = "Поток загрузки результатов завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
+            None => {}
+        }
+        let export_poll=self.export_rx.as_ref().map(|rx|rx.try_recv());
+        match export_poll {
+            Some(Ok(result))=>{
+                self.status=result.unwrap_or_else(|error|if error.contains("export cancelled by user"){"Экспорт отменён; неполный файл удалён".into()}else{format!("Ошибка экспорта: {error}")});
+                self.export_rx=None;
+            }
+            Some(Err(TryRecvError::Disconnected))=>{
+                self.export_rx=None;
+                self.status="Поток экспорта завершился аварийно".into();
+            }
+            Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+            None=>{}
+        }
+        let import_poll = self.import_rx.as_ref().map(|rx| rx.try_recv());
+        match import_poll {
+            Some(Ok(Ok((result, database)))) => {
+                self.db = Some(database);
+                self.status = match result {
+                    Ok((stats, diagnostic_report)) => {
+                        self.diagnostic_report = diagnostic_report;
+                        let summary = format!(
+                            "Импорт завершён: прочитано {}, добавлено {}, дубликатов {}, ошибок {}",
+                            stats.records_read, stats.records_inserted, stats.duplicates, stats.errors
+                        );
+                        if stats.message != "Import complete" {
+                            format!("{summary} · {}", stats.message)
+                        } else {
+                            summary
+                        }
+                    },
+                    Err(error) if error.contains("import cancelled by user") =>
+                        "Импорт отменён; незавершённый источник и его частичные данные удалены.".into(),
+                    Err(error) => format!("Импорт завершился ошибкой; незавершённый источник удалён: {error}"),
+                };
+                self.import_rx = None;
+                self.refresh_sources();
+            }
+            Some(Ok(Err(error))) => {
+                self.import_rx = None;
+                self.recover_database_async(&format!("Не удалось открыть базу для импорта: {error}"));
+            }
+            Some(Err(TryRecvError::Empty)) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(300));
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.import_rx = None;
+                self.recover_database_async("Фоновый поток импорта завершился аварийно; проверьте базу и журнал");
+            }
+            None => {}
+        }
+        let busy = self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some();
+        let records: i64 = self.sources.iter().map(|s| s.record_count).sum();
+        let ready = self.db.is_some();
+        egui::Panel::top("top").show(ui, |ui| {
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgb(20, 29, 42))
+                .inner_margin(egui::Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.heading(egui::RichText::new("SNAPSHOT").size(22.0).strong().color(egui::Color32::from_rgb(232, 240, 250)));
+                        ui.label(egui::RichText::new("DATA WORKSPACE  /  2.0").small().color(egui::Color32::from_rgb(125, 151, 180)));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (label, color) = if busy {
+                                ("● ВЫПОЛНЯЕТСЯ", egui::Color32::from_rgb(238, 183, 83))
+                            } else if ready {
+                                ("● БАЗА ГОТОВА", egui::Color32::from_rgb(91, 196, 145))
+                            } else {
+                                ("○ ПОДКЛЮЧЕНИЕ", egui::Color32::from_gray(155))
+                            };
+                            egui::Frame::new()
+                                .fill(egui::Color32::from_rgb(31, 43, 58))
+                                .corner_radius(egui::CornerRadius::same(7))
+                                .inner_margin(egui::Margin::symmetric(9, 5))
+                                .show(ui, |ui| {
+                                    ui.label(egui::RichText::new(label).small().strong().color(color));
+                                });
+                        });
+                    });
+                    ui.add_space(3.0);
+                    ui.label(egui::RichText::new(&self.status).small().color(egui::Color32::from_rgb(160, 177, 197)));
+                });
+        });
+        egui::Panel::left("navigation").resizable(false).default_size(196.0).show(ui, |ui| {
+            ui.add_space(14.0);
+            ui.label(egui::RichText::new("РАБОЧЕЕ ПРОСТРАНСТВО").small().strong().color(egui::Color32::from_rgb(119, 145, 174)));
+            ui.add_space(10.0);
+            for (page, label) in Page::all() {
+                let active = self.page == page;
+                let fill = if active { egui::Color32::from_rgb(35, 67, 103) } else { egui::Color32::TRANSPARENT };
+                let stroke = if active { egui::Stroke::new(1.0, egui::Color32::from_rgb(62, 117, 174)) } else { egui::Stroke::NONE };
+                let button = egui::Button::new(
+                    egui::RichText::new(format!("  {label}"))
+                        .color(if active { egui::Color32::from_rgb(226, 239, 252) } else { egui::Color32::from_rgb(184, 195, 208) })
+                        .strong()
+                ).fill(fill).stroke(stroke).min_size(egui::vec2(ui.available_width(), 38.0));
+                if ui.add(button).clicked() { self.page = page; }
+                ui.add_space(3.0);
+            }
+            ui.add_space(20.0);
+            ui.separator();
+            ui.label(if ready { "● База подключена" } else { "◌ Подключение…" });
+            ui.label(format!("{} источников", self.sources.len()));
+            ui.label(format!("{records} записей"));
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                 ui.separator();
-                ui.label("Потоковый импорт · локальная индексация · точное сопоставление");
+                ui.label(egui::RichText::new("SNAPSHOT 2.0 · LOCAL").small().color(egui::Color32::from_gray(145)));
             });
         });
-        egui::SidePanel::left("navigation").resizable(false).default_width(155.0).show(ctx,|ui|{
-            ui.heading("Разделы"); ui.separator();
-            for (page,label) in Page::all(){if ui.selectable_label(self.page==page,label).clicked(){self.page=page;}}
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min),|ui|{ui.separator();ui.label("Snapshot 1.0 · локально");});
-        });
-        egui::CentralPanel::default().show(ctx,|ui|{
-            match self.page{
-                Page::Overview=>{
-                    ui.heading("Обзор");
-                    ui.label(format!("Каталог данных: {}",self.data_dir));
-                    ui.label(format!("Источников: {}",self.sources.len()));
-                    let total:i64=self.sources.iter().map(|s|s.record_count).sum();
-                    ui.label(format!("Записей в индексе: {total}"));
-                    ui.separator(); ui.label(&self.status);
-                    ui.label("Импортируйте два набора данных, затем сравните их на вкладке «Сопоставление».");
-                },
-                Page::Import=>{
-                    ui.heading("Импорт данных");
-                    ui.label("Файл CSV / TSV / JSONL / TXT / HEX / BIN, в том числе GZIP");
-                    ui.horizontal(|ui|{ui.text_edit_singleline(&mut self.file_path);if ui.button("Выбрать файл…").clicked(){
-                        if let Some(p)=rfd::FileDialog::new().pick_file(){self.file_path=p.display().to_string();}
-                    }});
-                    ui.horizontal(|ui|{ui.label("Имя источника");ui.text_edit_singleline(&mut self.source_name);});
-                    if ui.button("Начать импорт").clicked() && self.import_rx.is_none(){self.start_import();}
-                    ui.separator(); ui.label(&self.status);
-                },
-                Page::Matching=>{
-                    ui.heading("Точное сопоставление");
-                    ui.label("Введите ID двух источников из списка ниже.");
-                    ui.horizontal(|ui|{ui.label("Источник A");ui.text_edit_singleline(&mut self.left_id);ui.label("Источник B");ui.text_edit_singleline(&mut self.right_id);});
-                    if ui.button("Найти точные совпадения").clicked(){
-                        let parsed=self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
-                        self.match_count=parsed.and_then(|(a,b)|self.db.as_ref().and_then(|d|matching::count_matches(&d.conn,a,b).ok()));
-                        self.status=if self.match_count.is_some(){"Сопоставление завершено".into()}else{"Проверьте ID источников или состояние базы".into()};
+        egui::CentralPanel::default().show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.add_space(8.0);
+                let source_list_for_labels = self.sources.clone();
+                let source_label = |id: &str| id.parse::<i64>().ok()
+                    .and_then(|n| source_list_for_labels.iter().find(|source| source.id == n))
+                    .map(|source| format!("{} · {} записей", source.name, source.record_count))
+                    .unwrap_or_else(|| "Источник не выбран".into());
+                match self.page {
+                    Page::Overview => {
+                        ui.heading(egui::RichText::new("Обзор").size(27.0).strong());
+                        ui.label(egui::RichText::new("Состояние локального хранилища и быстрый доступ к основным операциям.").color(egui::Color32::from_rgb(145, 164, 187)));
+                        ui.add_space(12.0);
+                        ui.columns(3, |cols| {
+                            let metrics = [
+                                ("ИСТОЧНИКИ", self.sources.len().to_string()),
+                                ("ЗАПИСИ В ИНДЕКСЕ", records.to_string()),
+                                ("СОВПАДЕНИЯ", self.match_count.map(|n| n.to_string()).unwrap_or_else(|| "—".into()))
+                            ];
+                            for (i, col) in cols.iter_mut().enumerate() {
+                                egui::Frame::new()
+                                    .fill(egui::Color32::from_rgb(26, 37, 52))
+                                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(48, 64, 84)))
+                                    .corner_radius(egui::CornerRadius::same(9))
+                                    .inner_margin(egui::Margin::symmetric(13, 11))
+                                    .show(col, |ui| {
+                                        ui.set_min_height(78.0);
+                                        ui.label(egui::RichText::new(metrics[i].0).small().strong().color(egui::Color32::from_rgb(139, 160, 184)));
+                                        ui.heading(egui::RichText::new(&metrics[i].1).size(27.0).color(egui::Color32::from_rgb(232, 240, 250)));
+                                    });
+                            }
+                        });
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("＋ Добавить данные").clicked() { self.page = Page::Import; }
+                            if ui.button("⇄ Сопоставить").clicked() { self.page = Page::Matching; }
+                            if ui.button("↓ Результаты").clicked() { self.page = Page::Results; }
+                        });
+                        ui.add_space(14.0);
+                        ui.heading("Источники");
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            if self.sources.is_empty() {
+                                ui.vertical_centered(|ui| {
+                                    ui.add_space(12.0);
+                                    ui.label(egui::RichText::new("Здесь пока пусто").strong());
+                                    ui.label("Добавьте первый файл, чтобы создать источник данных.");
+                                    if ui.button("Выбрать файл").clicked() { self.page = Page::Import; }
+                                    ui.add_space(12.0);
+                                });
+                            } else {
+                                egui::Grid::new("sources_overview").striped(true).show(ui, |ui| {
+                                    ui.strong("Источник"); ui.strong("Записей"); ui.strong("ID"); ui.end_row();
+                                    for source in &self.sources {
+                                        ui.label(&source.name); ui.label(source.record_count.to_string());
+                                        ui.monospace(format!("#{}", source.id)); ui.end_row();
+                                    }
+                                });
+                            }
+                        });
+                        ui.add_space(12.0);
+                        ui.label(format!("Хранилище: {}", self.data_dir));
                     }
-                    if let Some(n)=self.match_count{ui.strong(format!("Уникальных совпадений: {n}"));}
-                },
-                Page::Results=>{
-                    ui.heading("Результаты");
-                    ui.label("Экспортируйте точные совпадения между выбранными источниками.");
-                    ui.text_edit_singleline(&mut self.export_path);
-                    if ui.button("Экспортировать CSV").clicked(){
-                        let parsed=self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
-                        self.status=match (parsed,&self.db){
-                            (Some((a,b)),Some(db))=>match matching::export_matches(&db.conn,a,b,&PathBuf::from(&self.export_path)){Ok(n)=>format!("Экспортировано строк: {n}"),Err(e)=>format!("Ошибка экспорта: {e}")},
-                            _=>"Укажите корректные ID источников".into()
-                        };
+                    Page::Import => {
+                        ui.heading(egui::RichText::new("Добавить адреса и данные").size(27.0).strong());
+                        ui.label(egui::RichText::new("Здесь указывается файл с адресами, которые Snapshot должен проверить и добавить в локальный индекс.").color(egui::Color32::from_rgb(145, 164, 187)));
+                        ui.add_space(8.0);
+                        egui::Frame::new()
+                            .fill(egui::Color32::from_rgb(30, 48, 69))
+                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(62, 103, 148)))
+                            .corner_radius(egui::CornerRadius::same(9))
+                            .inner_margin(egui::Margin::symmetric(14, 11))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new("КУДА ДОБАВИТЬ ФАЙЛ").strong().color(egui::Color32::from_rgb(143, 190, 235)));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.label(egui::RichText::new("Импорт источника").small().color(egui::Color32::from_rgb(167, 190, 215)));
+                                    });
+                                });
+                                ui.add_space(4.0);
+                                ui.label(egui::RichText::new("Нажмите «Обзор…» ниже и выберите файл на компьютере. Если путь уже известен, его можно вставить в поле вручную.").color(egui::Color32::from_rgb(220, 230, 241)));
+                                ui.add_space(5.0);
+                                ui.label("Поддерживаются: CSV, TSV, JSONL, TXT и HEX; также поддерживаются GZIP-архивы этих форматов.");
+                                ui.label("TXT: любые стандартные Bitcoin-адреса (Legacy, SegWit, Taproot), по одному на строку. Для таблиц используйте CSV/TSV или JSONL с полем address, legacy, legacy_uncompressed, nested_segwit либо native_segwit.");
+                                ui.label(egui::RichText::new("Важно: файл не отправляется в интернет. Он читается локально и сначала проходит проверку формата.").small().color(egui::Color32::from_rgb(155, 204, 177)));
+                            });
+                        ui.add_space(10.0);
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.label(egui::RichText::new("ШАГ 1 · ВЫБЕРИТЕ ФАЙЛ С АДРЕСАМИ").small().strong().color(egui::Color32::from_gray(145)));
+                            ui.horizontal(|ui| {
+                                let path_response = ui.add(egui::TextEdit::singleline(&mut self.file_path).hint_text("Сюда попадёт путь к выбранному файлу…").desired_width(460.0));
+                                if path_response.changed() { self.diagnostic_report.clear(); self.diagnostic_passed = false; }
+                                if ui.button("📂 Обзор…").clicked()
+                                    && let Some(p) = rfd::FileDialog::new()
+                                        .add_filter("Файлы адресов и наборы данных", &["txt", "csv", "tsv", "jsonl", "ndjson", "hex", "gz"])
+                                        .pick_file() {
+                                        self.file_path = p.display().to_string();
+                                        self.diagnostic_report.clear();
+                                        self.diagnostic_passed = false;
+                                    }
+                            });
+                            let selected_path = PathBuf::from(self.file_path.trim());
+                            if !self.file_path.trim().is_empty() {
+                                ui.add_space(6.0);
+                                egui::Frame::new()
+                                    .fill(egui::Color32::from_rgb(24, 35, 49))
+                                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(55, 75, 99)))
+                                    .corner_radius(egui::CornerRadius::same(7))
+                                    .inner_margin(egui::Margin::symmetric(10, 8))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(egui::RichText::new("ВЫБРАННЫЙ ФАЙЛ").small().strong().color(egui::Color32::from_rgb(143, 190, 235)));
+                                            if self.diagnostic_passed {
+                                                ui.label(egui::RichText::new("ФОРМАТ ПРОВЕРЕН").small().strong().color(egui::Color32::from_rgb(105, 204, 151)));
+                                            } else {
+                                                ui.label(egui::RichText::new("ОЖИДАЕТ ПРОВЕРКИ").small().color(egui::Color32::from_rgb(224, 184, 104)));
+                                            }
+                                        });
+                                        match std::fs::metadata(&selected_path) {
+                                            Ok(metadata) if metadata.is_file() => {
+                                                let file_name = selected_path.file_name().and_then(|v| v.to_str()).unwrap_or("Файл");
+                                                let size = metadata.len();
+                                                let size_label = if size >= 1024 * 1024 * 1024 {
+                                                    format!("{:.2} ГБ", size as f64 / (1024.0 * 1024.0 * 1024.0))
+                                                } else if size >= 1024 * 1024 {
+                                                    format!("{:.1} МБ", size as f64 / (1024.0 * 1024.0))
+                                                } else if size >= 1024 {
+                                                    format!("{:.1} КБ", size as f64 / 1024.0)
+                                                } else {
+                                                    format!("{size} байт")
+                                                };
+                                                ui.label(egui::RichText::new(file_name).strong().color(egui::Color32::from_rgb(230, 238, 248)));
+                                                ui.label(egui::RichText::new(format!("Размер: {size_label} · Полный путь: {}", selected_path.display())).small().color(egui::Color32::from_gray(155)));
+                                            }
+                                            _ => {
+                                                ui.label(egui::RichText::new("Файл по этому пути не найден. Проверьте путь или выберите файл через «Обзор…».").color(egui::Color32::from_rgb(225, 153, 135)));
+                                            }
+                                        }
+                                    });
+                            }
+                            ui.horizontal(|ui| {
+                                ui.label("Имя источника");
+                                ui.add(egui::TextEdit::singleline(&mut self.source_name).hint_text("Автоматически").desired_width(250.0));
+                            });
+                            ui.add_space(8.0);
+                            ui.label(egui::RichText::new("ШАГ 2 · ИЛИ ВЫБЕРИТЕ ФАЙЛ ИЗ ПАПКИ D:\\baza").small().strong().color(egui::Color32::from_gray(145)));
+                            ui.horizontal(|ui| {
+                                if ui.button("Обновить список").clicked() { self.refresh_discovery(); }
+                                ui.label("Найденные файлы не импортируются без подтверждения.");
+                            });
+                            for file in self.discovered_files.clone() {
+                                ui.horizontal(|ui| {
+                                    ui.label("▤");
+                                    ui.vertical(|ui| {
+                                        ui.label(format!("{} · {} байт", file.name, file.size_bytes));
+                                        ui.label(egui::RichText::new(&file.note).small().color(egui::Color32::from_gray(145)));
+                                    });
+                                    if ui.small_button("Выбрать").clicked() { self.file_path = file.path.display().to_string(); self.diagnostic_report.clear(); self.diagnostic_passed = false; }
+                                });
+                            }
+                        });
+                        if !self.diagnostic_report.is_empty() {
+                            ui.add_space(8.0);
+                            egui::Frame::group(ui.style()).show(ui, |ui| { ui.strong("Диагностика"); ui.label(&self.diagnostic_report); });
+                        }
+                        ui.add_space(10.0);
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new("ШАГ 3 · ПРОВЕРКА И ДОБАВЛЕНИЕ").small().strong().color(egui::Color32::from_gray(145)));
+                        ui.label("Сначала нажмите «Проверить формат». Если проверка пройдёт, станет доступна кнопка импорта.");
+                        ui.horizontal(|ui| {
+                            if ui.add_enabled(ready && !busy && !self.file_path.trim().is_empty(), egui::Button::new("1. Проверить файл")).clicked() {
+                                self.start_diagnostics();
+                            }
+                            if ui.add_enabled(ready && !busy && self.diagnostic_passed, egui::Button::new("2. Добавить в Snapshot")).clicked() {
+                                self.start_import();
+                                if self.import_rx.is_some() { self.page = Page::Monitoring; }
+                            }
+                            if self.diagnostic_rx.is_some() { ui.label("Проверка выполняется…"); }
+                        });
                     }
-                    ui.label(&self.status);
-                },
-                Page::Monitoring=>{
-                    ui.heading("Мониторинг");
-                    ui.label("Импорт выполняется в отдельном потоке; интерфейс остаётся отзывчивым.");
-                    ui.label(&self.status);
-                },
-                Page::Journal=>{
-                    ui.heading("Журнал");
-                    ui.label(&self.status);
-                    ui.label("Детальные записи ошибок импорта хранятся в SQLite import_errors.");
-                },
-                Page::Settings=>{
-                    ui.heading("Настройки");
-                    ui.label("Каталог данных задаётся переменной SNAPSHOT_DATA_DIR.");
-                    ui.label(&self.data_dir);
-                    ui.label("Рекомендуемый путь для этой конфигурации: D:\\SnapshotData");
-                    ui.label("SQLite: WAL · synchronous=NORMAL · cache_size=64 MiB.");
+                    Page::Matching => {
+                        ui.heading(egui::RichText::new("Сопоставление").size(27.0).strong());
+                        ui.label(egui::RichText::new("Точные пересечения между локальными наборами данных").color(egui::Color32::from_rgb(145, 164, 187)));
+                        ui.label(egui::RichText::new("Важно: здесь сравниваются уже добавленные источники. Чтобы загрузить свой файл адресов, откройте «Импорт», выберите файл, проверьте его и нажмите «Добавить в Snapshot».").color(egui::Color32::from_rgb(190, 204, 221)));
+                        if ui.button("＋ Открыть импорт и добавить файл").clicked() { self.page = Page::Import; }
+                        if busy {
+                            egui::Frame::new()
+                                .fill(egui::Color32::from_rgb(39, 48, 61))
+                                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(93, 112, 137)))
+                                .corner_radius(egui::CornerRadius::same(8))
+                                .inner_margin(egui::Margin::symmetric(12, 9))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spinner();
+                                        ui.vertical(|ui| {
+                                            ui.label(egui::RichText::new("Операция выполняется").strong().color(egui::Color32::from_rgb(239, 194, 111)));
+                                            ui.label(egui::RichText::new(&self.status).small().color(egui::Color32::from_rgb(190, 202, 217)));
+                                        });
+                                    });
+                                });
+                        }
+                        ui.label(egui::RichText::new("Проверка наборов по точному совпадению значений в локальной базе SQLite").color(egui::Color32::from_gray(155)));
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.strong("Самопроверка механизма");
+                                    ui.label("Тестирует сопоставление на временных примерах. Ваши наборы и рабочая база не изменяются.");
+                                });
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.add_enabled(!busy, egui::Button::new("▶  Тест сопоставления")).clicked() { self.start_matching_self_test(); }
+                                });
+                            });
+                            ui.label(egui::RichText::new(&self.self_test_status).color(if self.self_test_status.starts_with("PASS") { egui::Color32::from_rgb(70,190,130) } else if self.self_test_status.starts_with("FAIL") { egui::Color32::from_rgb(220,95,85) } else { egui::Color32::from_gray(155) }));
+                            if self.self_test_rx.is_some() { ui.horizontal(|ui| { ui.spinner(); ui.label("Проверяем точность совпадений, происхождение строк и независимость от порядка источников…"); }); }
+                        });
+                        ui.add_space(10.0);
+                        ui.heading("Точное сопоставление");
+                        ui.label("Выберите два источника. Совпадение подтверждается запросом к SQLite.");
+                        let sources = self.sources.clone();
+                        ui.add_space(10.0);
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label("ИСТОЧНИК A");
+                                    egui::ComboBox::from_id_salt("source_a").selected_text(source_label(&self.left_id)).show_ui(ui, |ui| {
+                                        for s in &sources { ui.selectable_value(&mut self.left_id, s.id.to_string(), format!("{} · #{}", s.name, s.id)); }
+                                    });
+                                });
+                                ui.add_space(12.0);
+                                ui.vertical(|ui| {
+                                    ui.label("ИСТОЧНИК B");
+                                    egui::ComboBox::from_id_salt("source_b").selected_text(source_label(&self.right_id)).show_ui(ui, |ui| {
+                                        for s in &sources { ui.selectable_value(&mut self.right_id, s.id.to_string(), format!("{} · #{}", s.name, s.id)); }
+                                    });
+                                });
+                            });
+                            let pair = self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
+                            let valid = pair.map(|(a,b)| a != b).unwrap_or(false) && sources.len() > 1;
+                            if ui.add_enabled(valid && !busy, egui::Button::new("Найти совпадения")).clicked() {
+                                let Some((left,right)) = pair.filter(|(left,right)| left != right) else {
+                                    self.status = "Выберите два разных источника".into();
+                                    return;
+                                };
+                                let path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+                                let (tx,rx) = bounded(1);
+                                self.match_rx = Some(rx); self.match_count = None; self.match_preview.clear();
+                                self.status = "Сопоставление выполняется…".into();
+                                thread::spawn(move || {
+                                    let result = (|| -> anyhow::Result<(u64,Vec<MatchRow>)> {
+                                        let db = Database::open(&path)?;
+                                        if !db.source_exists(left)? || !db.source_exists(right)? { anyhow::bail!("источник не существует"); }
+                                        let operation_id = db.start_operation("pairwise matching", &format!("source_a={left},source_b={right}"))?;
+                                        let comparison = (|| -> anyhow::Result<(u64,Vec<MatchRow>)> {
+                                            let count = matching::count_matches(&db.conn,left,right)?;
+                                            let rows = matching::sample_matches(&db.conn,left,right,100)?;
+                                            Ok((count,rows))
+                                        })();
+                                        match &comparison {
+                                            Ok((count,_)) => { let _ = db.finish_operation(operation_id,"completed",Some(*count),None); }
+                                            Err(error) => { let _ = db.finish_operation(operation_id,"failed",None,Some(&error.to_string())); }
+                                        }
+                                        comparison
+                                    })().map_err(|e| e.to_string());
+                                    let _ = tx.send(result);
+                                });
+                                self.page = Page::Results;
+                            }
+                        });
+                        ui.add_space(14.0);
+                        ui.heading("Сопоставление нескольких источников");
+                        ui.label(egui::RichText::new("Отметьте от 2 до 200 наборов. Результат содержит уникальные значения, присутствующие минимум в двух источниках.").color(egui::Color32::from_gray(155)));
+                        let selected_records: i64 = sources.iter().filter(|source| self.multi_selected.contains(&source.id)).map(|source| source.record_count).sum();
+                        let selected_pairs = self.multi_selected.len().saturating_mul(self.multi_selected.len().saturating_sub(1)) / 2;
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new("ВЫБРАНО ИСТОЧНИКОВ").small().color(egui::Color32::from_gray(145)));
+                                    ui.heading(format!("{}", self.multi_selected.len()));
+                                });
+                                ui.separator();
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new("ВСЕГО ЗАПИСЕЙ").small().color(egui::Color32::from_gray(145)));
+                                    ui.heading(format!("{selected_records}"));
+                                });
+                                ui.separator();
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new("УНИКАЛЬНЫХ ПАР").small().color(egui::Color32::from_gray(145)));
+                                    ui.heading(format!("{selected_pairs}"));
+                                });
+                            });
+                            ui.label("Нулевые и пустые источники можно снять с выбора — они не добавят полезных совпадений.");
+                        });
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.add_enabled_ui(!busy, |ui| {
+                                ui.horizontal(|ui| {
+                                    if ui.small_button("Выбрать все").clicked() {
+                                        self.multi_selected = sources.iter().take(200).map(|s| s.id).collect();
+                                        self.multi_count=None;
+                                        self.multi_preview.clear();
+                                        self.all_pairs_result=None;
+                                        self.all_pairs_page=0;
+                                    }
+                                    if ui.small_button("Снять выбор").clicked() {
+                                        self.multi_selected.clear();
+                                        self.multi_count=None;
+                                        self.multi_preview.clear();
+                                        self.all_pairs_result=None;
+                                        self.all_pairs_page=0;
+                                    }
+                                    ui.label(format!("Выбрано: {} / 200", self.multi_selected.len()));
+                                });
+                                egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                                    for source in &sources {
+                                        let mut selected = self.multi_selected.contains(&source.id);
+                                        if ui.checkbox(&mut selected, format!("{} · {} записей · #{}",source.name,source.record_count,source.id)).changed() {
+                                            if selected && self.multi_selected.len() < 200 { self.multi_selected.push(source.id); }
+                                            if !selected { self.multi_selected.retain(|id| *id != source.id); }
+                                            self.multi_count=None;
+                                            self.multi_preview.clear();
+                                            self.all_pairs_result=None;
+                                            self.all_pairs_page=0;
+                                        }
+                                    }
+                                });
+                            });
+                            if self.multi_rx.is_some() {
+                                ui.horizontal(|ui| { ui.spinner(); ui.strong("Считаем пересечения в SQLite…"); });
+                                ui.label("SQLite выполняет точный подсчёт и формирует страницу результатов. На больших наборах операция может быть длительной.");
+                                if ui.button("Остановить сопоставление").clicked() {
+                                    self.multi_cancel.store(true, Ordering::Relaxed);
+                                    if let Ok(handle) = self.multi_interrupt.lock() && let Some(handle) = handle.as_ref() { handle.interrupt(); }
+                                    self.status = "Отправлена команда остановки SQLite…".into();
+                                }
+                            }
+                            if ui.add_enabled(self.multi_selected.len()>=2 && !busy,egui::Button::new("Сопоставить выбранные источники")).clicked() {
+                                self.multi_count=None;
+                                self.multi_preview.clear();
+                                self.multi_query.clear();
+                                self.multi_page=0;
+                                self.multi_descending=false;
+                                self.request_multi_page();
+                            }
+                            if ui.add_enabled(self.multi_selected.len()>=2 && !busy,egui::Button::new("Прогреть индексы выбранных источников")).clicked() {
+                                let ids = self.multi_selected.clone();
+                                let path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+                                let cancel = Arc::clone(&self.warm_cancel);
+                                cancel.store(false, Ordering::Relaxed);
+                                let progress = Arc::clone(&self.warm_progress);
+                                if let Ok(mut state) = progress.lock() { *state = (0,0); }
+                                let (tx,rx) = bounded(1);
+                                self.warm_rx = Some(rx);
+                                self.status = "Прогрев индексов выполняется в фоне…".into();
+                                thread::spawn(move || {
+                                    let result = (|| -> anyhow::Result<u64> {
+                                        let db = Database::open(&path)?;
+                                        for id in &ids { if !db.source_exists(*id)? { anyhow::bail!("источник #{id} не существует"); } }
+                                        crate::multi_matching::warm_source_indexes_controlled(&db.conn, &ids, 5_000_000, &cancel, |done,total| {
+                                            if let Ok(mut state) = progress.lock() { *state = (done,total); }
+                                        })
+                                    })().map_err(|error| error.to_string());
+                                    let _ = tx.send(result);
+                                });
+                            }
+                            if self.warm_rx.is_some() {
+                                let (done,total) = self.warm_progress.lock().map(|state| *state).unwrap_or((0,0));
+                                let fraction = if total > 0 { done as f32 / total as f32 } else { 0.0 };
+                                ui.add(egui::ProgressBar::new(fraction.clamp(0.0,1.0)).show_percentage().text(format!("Прогрев: {done} / {total}")));
+                                if ui.button("Отменить прогрев").clicked() { self.warm_cancel.store(true, Ordering::Relaxed); }
+                            }
+                            if ui.add_enabled(self.multi_selected.len()>=2 && !busy,egui::Button::new("Сравнить все пары выбранных источников")).clicked() {
+                                let ids=self.multi_selected.clone();
+                                let path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+                                let cancel=Arc::clone(&self.all_pairs_cancel);
+                                cancel.store(false,Ordering::Relaxed);
+                                let progress=Arc::clone(&self.all_pairs_progress);
+                                let pair_total=ids.len().saturating_mul(ids.len().saturating_sub(1))/2;
+                                if let Ok(mut state)=progress.lock(){*state=(0,pair_total);}
+                                let (tx,rx)=bounded(1);
+                                self.all_pairs_rx=Some(rx);
+                                self.all_pairs_result=None;
+                                self.all_pairs_page=0;
+                                self.status="Выполняется сравнение всех уникальных пар…".into();
+                                thread::spawn(move||{
+                                    let result=(||->anyhow::Result<Vec<(i64,i64,u64)>>{
+                                        let db=Database::open(&path)?;
+                                        for id in &ids { if !db.source_exists(*id)? { anyhow::bail!("источник #{id} не существует"); } }
+                                        let details = format!("sources={}", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","));
+                                        let operation_id = db.start_operation("all-pairs comparison", &details)?;
+                                        let comparison = crate::multi_matching::count_all_pairs_parallel_controlled(&path,&ids,4,&cancel,|done,total|{
+                                            if let Ok(mut state)=progress.lock(){*state=(done,total);}
+                                        });
+                                        match &comparison {
+                                            Ok(rows) => { let _ = db.finish_operation(operation_id,"completed",Some(rows.len() as u64),None); }
+                                            Err(error) => {
+                                                let cancelled = cancel.load(Ordering::Relaxed) || error.to_string().contains("cancelled");
+                                                let _ = db.finish_operation(operation_id,if cancelled {"cancelled"} else {"failed"},None,Some(&error.to_string()));
+                                            }
+                                        }
+                                        comparison
+                                    })().map_err(|e|e.to_string());
+                                    let _=tx.send(result);
+                                });
+                            }
+                            if self.multi_count.is_some() {
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::TextEdit::singleline(&mut self.multi_query).hint_text("Фильтр по значению").desired_width(240.0));
+                                    if ui.add_enabled(!busy,egui::Button::new("Применить фильтр")).clicked() {
+                                        self.multi_page=0;
+                                        self.request_multi_page();
+                                    }
+                                    let sort_label=if self.multi_descending {"Сортировка: Я → А"} else {"Сортировка: А → Я"};
+                                    if ui.add_enabled(!busy,egui::Button::new(sort_label)).clicked() {
+                                        self.multi_descending = !self.multi_descending;
+                                        self.multi_page=0;
+                                        self.request_multi_page();
+                                    }
+                                });
+                                let total=self.multi_count.unwrap_or(0);
+                                let pages=total.div_ceil(100).max(1);
+                                ui.horizontal(|ui| {
+                                    if ui.add_enabled(self.multi_page>0 && !busy,egui::Button::new("← Назад")).clicked() {
+                                        self.multi_page-=1;
+                                        self.request_multi_page();
+                                    }
+                                    ui.label(format!("Страница {} из {} · {} пересечений",self.multi_page+1,pages,total));
+                                    if ui.add_enabled((self.multi_page as u64)+1<pages && !busy,egui::Button::new("Далее →")).clicked() {
+                                        self.multi_page+=1;
+                                        self.request_multi_page();
+                                    }
+                                });
+                            }
+                            if self.all_pairs_rx.is_some() {
+                                let (done,total)=self.all_pairs_progress.lock().map(|state|*state).unwrap_or((0,0));
+                                let fraction=if total>0{done as f32/total as f32}else{0.0};
+                                ui.horizontal(|ui| { ui.spinner(); ui.strong("Сравнение всех пар выполняется"); });
+                                ui.add(egui::ProgressBar::new(fraction.clamp(0.0,1.0)).show_percentage().text(format!("Проверено пар: {done} / {total}")));
+                                ui.label("В работе до четырёх SQLite-запросов одновременно. Остановка срабатывает после завершения текущего запроса.");
+                                if ui.button("Отменить сравнение всех пар").clicked(){self.all_pairs_cancel.store(true,Ordering::Relaxed);}
+                            }
+                            if let Some(results)=&self.all_pairs_result {
+                                ui.add_space(8.0);
+                                let pages=results.len().div_ceil(100).max(1);
+                                ui.strong(format!("Все пары · {} сравнений",results.len()));
+                                ui.horizontal(|ui|{
+                                    if ui.add_enabled(self.all_pairs_page>0,egui::Button::new("← Назад")).clicked(){self.all_pairs_page-=1;}
+                                    ui.label(format!("Страница {} из {}",self.all_pairs_page+1,pages));
+                                    if ui.add_enabled(self.all_pairs_page+1<pages,egui::Button::new("Далее →")).clicked(){self.all_pairs_page+=1;}
+                                });
+                                egui::ScrollArea::vertical().max_height(220.0).show(ui,|ui|{
+                                    egui::Grid::new("all_pairs_results").striped(true).show(ui,|ui|{
+                                        ui.strong("Источник A"); ui.strong("Источник B"); ui.strong("Совпадений"); ui.end_row();
+                                        for (left,right,count) in results.iter().skip(self.all_pairs_page*100).take(100) {
+                                            ui.label(source_label(&left.to_string()));
+                                            ui.label(source_label(&right.to_string()));
+                                            ui.monospace(count.to_string());
+                                            ui.end_row();
+                                        }
+                                    });
+                                });
+                            }
+                            if let Some(count)=self.multi_count {
+                                ui.strong(format!("Найдено уникальных пересечений: {count}"));
+                                egui::ScrollArea::vertical().max_height(280.0).show(ui,|ui|{
+                                    for row in &self.multi_preview {
+                                        ui.monospace(&row.value);
+                                        ui.label(egui::RichText::new(format!("Совпало в {} источниках",row.sources.len())).small());
+                                        for hit in &row.sources {
+                                            ui.label(egui::RichText::new(format!("{} · {} · запись {} · {}",hit.source_name,hit.field_name,hit.record_no,hit.raw_value)).small().color(egui::Color32::from_gray(145)));
+                                        }
+                                        ui.separator();
+                                    }
+                                });
+                                ui.horizontal(|ui| {
+                                    for (label,format) in [("CSV","csv"),("JSONL","jsonl"),("TXT","txt")] {
+                                        if ui.add_enabled(!busy,egui::Button::new(format!("Экспорт {label}"))).clicked() {
+                                            let ids=self.multi_selected.clone();
+                                            let db_path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
+                                            let mut path=PathBuf::from(self.export_path.trim());
+                                            path.set_extension(format);
+                                            let format=format.to_string();
+                                            let cancel=Arc::clone(&self.export_cancel);
+                                            cancel.store(false,Ordering::Relaxed);
+                                            let progress=Arc::clone(&self.export_progress);
+                                            if let Ok(mut state)=progress.lock(){*state=(0,0);}
+                                            let (tx,rx)=bounded(1);
+                                            self.export_rx=Some(rx);
+                                            self.status=format!("Экспорт multi-source {format}…");
+                                            thread::spawn(move||{
+                                                let result=(||->anyhow::Result<String>{
+                                                    let db=Database::open(&db_path)?;
+                                                    if let Some(parent)=path.parent().filter(|p|!p.as_os_str().is_empty()){std::fs::create_dir_all(parent)?;}
+                                                    if db.is_source_path(&path)? {anyhow::bail!("нельзя перезаписать исходный файл");}
+                                                    let n=crate::multi_matching::export_multi_matches_controlled(&db.conn,&ids,&path,&format,&cancel,|done,total|{
+                                                        if let Ok(mut state)=progress.lock(){*state=(done,total);}
+                                                    })?;
+                                                    Ok(format!("Multi-source экспортировано {n} значений · {}",path.display()))
+                                                })().map_err(|e|e.to_string());
+                                                let _=tx.send(result);
+                                            });
+                                        }
+                                    }
+                                });
+                                if self.export_rx.is_some() {
+                                    let (done,total)=self.export_progress.lock().map(|state|*state).unwrap_or((0,0));
+                                    let fraction=if total>0{done as f32/total as f32}else{0.0};
+                                    ui.add(egui::ProgressBar::new(fraction.clamp(0.0,1.0)).show_percentage().text(format!("Экспорт: {done} / {total}")));
+                                    if ui.button("Отменить экспорт").clicked(){self.export_cancel.store(true,Ordering::Relaxed);}
+                                }
+                                if count>self.multi_preview.len() as u64 {
+                                    ui.label(format!("На экране первые {} из {}. Экспорт выгружает полный набор потоково.",self.multi_preview.len(),count));
+                                }
+                            }
+                        });
+                        ui.add_space(10.0);
+                        ui.heading("Доступные наборы");
+                        for source in &sources { ui.label(format!("{}  ·  {} записей  ·  #{}", source.name, source.record_count, source.id)); }
+                    }
+                    Page::Results => {
+                        ui.heading("Результаты сопоставления");
+                        ui.add_space(8.0);
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.label(egui::RichText::new("ТОЧНЫХ СОВПАДЕНИЙ").small().color(egui::Color32::from_gray(145)));
+                            ui.heading(egui::RichText::new(self.match_count.map(|n| n.to_string()).unwrap_or_else(|| "Ожидание результата…".into())).size(30.0));
+                            ui.label(format!("A: {}    B: {}", source_label(&self.left_id), source_label(&self.right_id)));
+                        });
+                        ui.add_space(8.0);
+                        ui.label("Файл экспорта");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut self.export_path).desired_width(f32::INFINITY));
+                            if ui.button("Папка…").clicked()
+                                && let Some(p) = rfd::FileDialog::new().pick_folder() {
+                                self.export_path = p.join("matches.csv").display().to_string();
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            let enabled = self.match_count.is_some() && !busy;
+                            if ui.add_enabled(enabled, egui::Button::new("Экспорт CSV")).clicked() { self.export_matches_with("csv"); }
+                            if ui.add_enabled(enabled, egui::Button::new("Экспорт JSONL")).clicked() { self.export_matches_with("jsonl"); }
+                            if ui.add_enabled(enabled, egui::Button::new("Экспорт TXT")).clicked() { self.export_matches_with("txt"); }
+                        });
+                        ui.add_space(10.0);
+                        ui.heading("Результаты · поиск и страницы");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut self.result_query)
+                                .hint_text("Фильтр по адресу")
+                                .desired_width(300.0));
+                            egui::ComboBox::from_id_salt("result_field_filter")
+                                .selected_text(if self.result_field_filter.is_empty() { "Все типы адресов" } else { &self.result_field_filter })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.result_field_filter,String::new(),"Все типы адресов");
+                                    for field in ["address","legacy","legacy_uncompressed","nested_segwit","native_segwit","text","opaque20_hex"] {
+                                        ui.selectable_value(&mut self.result_field_filter,field.to_string(),field);
+                                    }
+                                });
+                            if ui.add_enabled(self.match_count.is_some() && !busy, egui::Button::new("Применить")).clicked() {
+                                self.result_page = 0;
+                                self.request_result_page();
+                            }
+                            let sort_label = if self.result_descending { "Сортировка: Я → А" } else { "Сортировка: А → Я" };
+                            if ui.add_enabled(self.match_count.is_some() && !busy, egui::Button::new(sort_label)).clicked() {
+                                self.result_descending = !self.result_descending;
+                                self.result_page = 0;
+                                self.request_result_page();
+                            }
+                        });
+                        let total = self.match_count.unwrap_or(0);
+                        let pages = total.div_ceil(100).max(1);
+                        ui.horizontal(|ui| {
+                            if ui.add_enabled(self.result_page > 0 && !busy, egui::Button::new("← Назад")).clicked() {
+                                self.result_page -= 1;
+                                self.request_result_page();
+                            }
+                            ui.label(format!("Страница {} из {} · всего {} совпадений", self.result_page + 1, pages, total));
+                            if ui.add_enabled((self.result_page as u64) + 1 < pages && !busy, egui::Button::new("Далее →")).clicked() {
+                                self.result_page += 1;
+                                self.request_result_page();
+                            }
+                        });
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            if self.match_preview.is_empty() {
+                                ui.label("Нет строк на этой странице. Проверьте фильтр или запустите сопоставление.");
+                            } else {
+                                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                                    for row in &self.match_preview {
+                                        ui.monospace(&row.value);
+                                        ui.label(egui::RichText::new(format!(
+                                            "Источник #{} · {} · запись {}  ↔  источник #{} · {} · запись {}",
+                                            row.left_source,row.left_field,row.left_record_no,
+                                            row.right_source,row.right_field,row.right_record_no
+                                        )).small().color(egui::Color32::from_gray(150)));
+                                        if row.left_raw != row.value || row.right_raw != row.value {
+                                            ui.label(egui::RichText::new(format!("Исходные значения: {}  |  {}",row.left_raw,row.right_raw)).small().color(egui::Color32::from_gray(125)));
+                                        }
+                                        ui.add_space(4.0);
+                                    }
+                                });
+                            }
+                        });
+                    }
+                    Page::Monitoring => {
+                        ui.heading("Мониторинг");
+                        let stats = self.import_stats.lock().ok().map(|s| s.clone()).unwrap_or_default();
+                        let elapsed = self.import_started.map(|t| t.elapsed().as_secs_f64().max(0.001)).unwrap_or(0.0);
+                        let speed = if elapsed > 0.0 { stats.bytes_read as f64 / 1048576.0 / elapsed } else { 0.0 };
+                        let progress = if stats.bytes_total > 0 { (stats.bytes_read as f32 / stats.bytes_total as f32).clamp(0.0,1.0) } else { 0.0 };
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(if busy { "● ОПЕРАЦИЯ ВЫПОЛНЯЕТСЯ" } else { "○ НЕТ АКТИВНЫХ ОПЕРАЦИЙ" });
+                                if self.import_rx.is_some() && ui.button("Отменить импорт").clicked() { self.import_cancel.store(true,Ordering::Relaxed); }
+                            });
+                            ui.add(egui::ProgressBar::new(progress).show_percentage());
+                            ui.columns(4, |cols| {
+                                let values = [("ПРОЧИТАНО",format!("{:.1} MiB",stats.bytes_read as f64/1048576.0)),
+                                    ("СКОРОСТЬ",format!("{speed:.2} MiB/s")),("СТРОК",stats.records_read.to_string()),
+                                    ("ДОБАВЛЕНО",stats.records_inserted.to_string())];
+                                for (i,col) in cols.iter_mut().enumerate() { col.label(egui::RichText::new(values[i].0).small().color(egui::Color32::from_gray(145))); col.heading(&values[i].1); }
+                            });
+                            ui.label(format!("Дубликаты: {} · ошибки: {} · {}",stats.duplicates,stats.errors,stats.message));
+                        });
+                        ui.label(&self.status);
+                    }
+                    Page::Journal => {
+                        ui.heading("Журнал операций");
+                        ui.label(egui::RichText::new("История сопоставлений сохраняется в локальной базе и доступна после перезапуска приложения.").color(egui::Color32::from_gray(150)));
+                        ui.horizontal(|ui| {
+                            if ui.button("Обновить историю").clicked() {
+                                self.journal_entries = self.db.as_ref().and_then(|db| db.recent_operations(200).ok()).unwrap_or_default();
+                            }
+                            if ui.button("Показать ошибки импорта").clicked() {
+                                self.journal_entries = self.db.as_ref().and_then(|db| db.recent_errors(500).ok()).unwrap_or_default()
+                                    .into_iter().map(|(source,no,message)| format!("Источник {source} · запись {no} · {message}")).collect();
+                            }
+                        });
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            if self.journal_entries.is_empty() { ui.label("История пока пуста. Завершённые и отменённые операции появятся здесь."); }
+                            else {
+                                egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
+                                    for entry in &self.journal_entries {
+                                        ui.label(entry);
+                                        ui.separator();
+                                    }
+                                });
+                            }
+                        });
+                    }
+                    Page::Settings => {
+                        ui.heading("Настройки хранилища");
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.label("КАТАЛОГ ДАННЫХ");
+                            ui.monospace(&self.data_dir);
+                            let free = fs2::available_space(PathBuf::from(&self.data_dir).as_path()).unwrap_or(0);
+                            ui.label(format!("Свободно: {:.1} GiB", free as f64 / 1073741824.0));
+                            if ui.add_enabled(!busy && self.startup_rx.is_none(), egui::Button::new("Изменить каталог…")).clicked()
+                                && let Some(path) = rfd::FileDialog::new().pick_folder() {
+                                self.change_data_dir(path);
+                            }
+                        });
+                        ui.add_space(10.0);
+                        ui.heading("Ресурсы ноутбука");
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.label("Применяется к следующему импорту; один парсер и один SQLite writer.");
+                            ui.add(egui::Slider::new(&mut self.resource_settings.cpu_percent,25..=100).suffix("% CPU"));
+                            ui.add(egui::Slider::new(&mut self.resource_settings.batch_rows,1_000..=20_000).step_by(1_000.0).text("Строк в пакете"));
+                            ui.add(egui::Slider::new(&mut self.resource_settings.queue_batches,1..=4).text("Пакетов в очереди"));
+                            ui.add(egui::Slider::new(&mut self.resource_settings.memory_limit_mib,32..=256).step_by(16.0).text("Целевой бюджет RAM, MiB"));
+                            ui.add(egui::Slider::new(&mut self.resource_settings.disk_reserve_mib,256..=8192).step_by(256.0).text("Резерв диска, MiB"));
+                            if ui.add_enabled(!busy,egui::Button::new("Сохранить ограничения")).clicked() {
+                                self.resource_settings.clamp();
+                                let path=PathBuf::from(&self.data_dir).join("snapshot.resources.json");
+                                let result=serde_json::to_vec_pretty(&self.resource_settings).map_err(std::io::Error::other).and_then(|json|std::fs::write(path,json));
+                                self.resource_settings_status=match result { Ok(())=>"Ограничения сохранены".into(), Err(error)=>format!("Ошибка сохранения: {error}") };
+                            }
+                            ui.label(&self.resource_settings_status);
+                        });
+                        ui.add_space(8.0);
+                        ui.label("SQLite WAL · точное сопоставление · приватные ключи и WIF не индексируются.");
+                    }
                 }
-            }
-            ui.separator();
-            ui.collapsing("Источники",|ui|{
-                for s in &self.sources{ui.label(format!("#{} · {} · {} записей",s.id,s.name,s.record_count));}
+                ui.add_space(18.0);
             });
         });
     }
