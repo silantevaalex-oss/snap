@@ -51,6 +51,8 @@ pub struct SnapshotApp{
     source_name:String,
     db:Option<Database>,
     sources:Vec<SourceInfo>,
+    selected_source_id:Option<i64>,
+    confirm_delete_source:Option<i64>,
     discovered_files:Vec<DiscoveredFile>,
     left_id:String,
     right_id:String,
@@ -119,7 +121,7 @@ impl SnapshotApp{
         });
         Self{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
-            db:None,sources:vec![],discovered_files:vec![],startup_rx:Some(startup_rx),
+            db:None,sources:vec![],selected_source_id:None,confirm_delete_source:None,discovered_files:vec![],startup_rx:Some(startup_rx),
             left_id:String::new(),right_id:String::new(),match_count:None,
             status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,multi_cancel:Arc::new(AtomicBool::new(false)),multi_interrupt:Arc::new(Mutex::new(None)),all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),self_test_rx:None,self_test_status:"Не запускался".into(),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
@@ -150,6 +152,8 @@ impl SnapshotApp{
         match Database::open(&path.join("snapshot.sqlite")) {
             Ok(db) => {
                 self.db=Some(db);
+                self.selected_source_id=None;
+                self.confirm_delete_source=None;
                 self.data_dir=path.display().to_string();
                 self.left_id.clear();
                 self.right_id.clear();
@@ -761,14 +765,74 @@ impl eframe::App for SnapshotApp{
                                     ui.add_space(12.0);
                                 });
                             } else {
+                                let sources = self.sources.clone();
                                 egui::Grid::new("sources_overview").striped(true).show(ui, |ui| {
-                                    ui.strong("Источник"); ui.strong("Записей"); ui.strong("Статус"); ui.strong("ID"); ui.end_row();
-                                    for source in &self.sources {
+                                    ui.strong("Источник"); ui.strong("Записей"); ui.strong("Статус"); ui.strong("ID"); ui.strong(""); ui.end_row();
+                                    for source in &sources {
                                         ui.label(&source.name); ui.label(source.record_count.to_string());
                                         ui.label(egui::RichText::new(source_status_label(&source.status)).small().strong().color(source_status_color(&source.status)));
-                                        ui.monospace(format!("#{}", source.id)); ui.end_row();
+                                        ui.monospace(format!("#{}", source.id));
+                                        if ui.small_button(if self.selected_source_id == Some(source.id) { "Выбрано" } else { "Подробнее" }).clicked() {
+                                            self.selected_source_id = Some(source.id);
+                                            self.confirm_delete_source = None;
+                                        }
+                                        ui.end_row();
                                     }
                                 });
+                                if let Some(selected_id) = self.selected_source_id {
+                                    if let Some(source) = sources.iter().find(|source| source.id == selected_id) {
+                                        ui.add_space(10.0);
+                                        egui::Frame::new()
+                                            .fill(egui::Color32::from_rgb(25, 38, 54))
+                                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(57, 78, 101)))
+                                            .corner_radius(egui::CornerRadius::same(7))
+                                            .inner_margin(egui::Margin::symmetric(12, 10))
+                                            .show(ui, |ui| {
+                                                ui.strong("Карточка источника");
+                                                ui.label(egui::RichText::new(&source.name).strong());
+                                                ui.horizontal_wrapped(|ui| {
+                                                    ui.label(format!("ID: #{}", source.id));
+                                                    ui.label(format!("Записей: {}", source.record_count));
+                                                    ui.label(egui::RichText::new(source_status_label(&source.status)).strong().color(source_status_color(&source.status)));
+                                                });
+                                                ui.label(egui::RichText::new("Удаление убирает записи этого источника из индекса Snapshot. Исходный файл на диске не удаляется.").small().color(egui::Color32::from_gray(165)));
+                                                let can_delete = !busy && source.status != "running";
+                                                if self.confirm_delete_source == Some(source.id) {
+                                                    ui.colored_label(egui::Color32::from_rgb(235, 181, 91), "Подтвердите удаление индексированных данных.");
+                                                    ui.horizontal(|ui| {
+                                                        if ui.add_enabled(can_delete, egui::Button::new("Подтвердить удаление")).clicked() {
+                                                            let result = self.db.as_mut().ok_or_else(|| anyhow::anyhow!("база данных недоступна"))
+                                                                .and_then(|db| db.delete_source(source.id));
+                                                            match result {
+                                                                Ok(()) => {
+                                                                    self.status = format!("Источник #{} и его записи удалены из индекса", source.id);
+                                                                    self.selected_source_id = None;
+                                                                    self.confirm_delete_source = None;
+                                                                    self.refresh_sources();
+                                                                    self.multi_selected.retain(|id| *id != source.id);
+                                                                    if self.left_id == source.id.to_string() { self.left_id.clear(); self.match_count = None; self.match_preview.clear(); }
+                                                                    if self.right_id == source.id.to_string() { self.right_id.clear(); self.match_count = None; self.match_preview.clear(); }
+                                                                }
+                                                                Err(error) => {
+                                                                    self.status = format!("Не удалось удалить источник: {error}");
+                                                                    self.confirm_delete_source = None;
+                                                                }
+                                                            }
+                                                        }
+                                                        if ui.button("Отмена").clicked() { self.confirm_delete_source = None; }
+                                                    });
+                                                } else if ui.add_enabled(can_delete, egui::Button::new("Удалить источник из индекса")).clicked() {
+                                                    self.confirm_delete_source = Some(source.id);
+                                                }
+                                                if source.status == "running" {
+                                                    ui.label(egui::RichText::new("Активный импорт нельзя удалить.").small().color(source_status_color("running")));
+                                                }
+                                            });
+                                    } else {
+                                        self.selected_source_id = None;
+                                        self.confirm_delete_source = None;
+                                    }
+                                }
                             }
                         });
                         ui.add_space(12.0);
