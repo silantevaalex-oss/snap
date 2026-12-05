@@ -434,15 +434,7 @@ impl SnapshotApp{
         }
         let diagnostic_report = self.diagnostic_report.clone();
         let Some(db)=self.db.take() else {self.status="База данных недоступна".into();return};
-        let input_size=std::fs::metadata(&path).map(|m|m.len()).unwrap_or(0);
-        let compressed=path.file_name().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase().ends_with(".gz");
-        let required=if compressed {1024u64*1024*1024} else {input_size.saturating_mul(3).saturating_add(512u64*1024*1024)};
-        let available=fs2::available_space(PathBuf::from(&self.data_dir).as_path()).unwrap_or(0);
-        if available<required {
-            self.status=format!("Недостаточно места на диске: свободно {} MiB, предварительно требуется {} MiB",available/1024/1024,required/1024/1024);
-            self.db=Some(db);
-            return;
-        }
+        let data_dir=PathBuf::from(&self.data_dir);
         let name=if self.source_name.trim().is_empty(){
             path.file_name().map(|name|name.to_string_lossy().into_owned()).unwrap_or_else(||"import".into())
         }else{self.source_name.clone()};
@@ -456,10 +448,18 @@ impl SnapshotApp{
         importer::set_resource_limits(limits.batch_rows,limits.queue_batches,limits.memory_limit_mib,limits.disk_reserve_mib,limits.cpu_percent);
         self.status="Импорт выполняется в фоновом потоке".into();
         thread::spawn(move||{
-            // Move the already-open connection into the worker. Reopening the
-            // same database here added latency and another failure point.
+            // Keep filesystem probes, the disk-space preflight and the importer
+            // off the UI thread. The preflight is advisory; the importer also
+            // enforces the configured reserve before each committed batch.
             let mut database = db;
             let result = (|| -> anyhow::Result<(ImportStats,String)> {
+                let input_size=std::fs::metadata(&path).map(|m|m.len()).unwrap_or(0);
+                let compressed=path.file_name().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase().ends_with(".gz");
+                let required=if compressed {1024u64*1024*1024} else {input_size.saturating_mul(3).saturating_add(512u64*1024*1024)};
+                let available=fs2::available_space(&data_dir).unwrap_or(0);
+                if available<required {
+                    anyhow::bail!("Недостаточно места на диске: свободно {} MiB, предварительно требуется {} MiB",available/1024/1024,required/1024/1024);
+                }
                 let stats = importer::import_file_with_progress(&mut database,&path,&name,progress,cancel)?;
                 Ok((stats,diagnostic_report))
             })().map_err(|error|error.to_string());
