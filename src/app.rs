@@ -825,59 +825,104 @@ impl eframe::App for SnapshotApp{
         let busy = self.resource_save_rx.is_some() || self.data_dir_switch_rx.is_some() || self.source_refresh_rx.is_some() || self.delete_source_rx.is_some() || self.journal_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some() || self.discovery_rx.is_some();
         let records: i64 = self.sources.iter().fold(0_i64, |total, source| total.saturating_add(source.record_count.max(0)));
         let ready = self.db.is_some();
+        let (page_title, page_subtitle) = match self.page {
+            Page::Overview => ("Обзор системы", "Состояние локального индекса и быстрый доступ к рабочим операциям"),
+            Page::Import => ("Импорт данных", "Проверка, регистрация и потоковая загрузка наборов"),
+            Page::Matching => ("Сопоставление", "Поиск точных пересечений между источниками"),
+            Page::Results => ("Результаты", "Просмотр, фильтрация и экспорт найденных совпадений"),
+            Page::Monitoring => ("Мониторинг", "Текущие операции, скорость и состояние обработки"),
+            Page::Journal => ("Журнал операций", "История запусков, завершений и ошибок"),
+            Page::Settings => ("Настройки", "Локальное хранилище и параметры использования ресурсов"),
+        };
         egui::Panel::top("top").show(ui, |ui| {
             egui::Frame::new()
-                .fill(egui::Color32::from_rgb(20, 29, 42))
-                .inner_margin(egui::Margin::symmetric(14, 10))
+                .fill(egui::Color32::from_rgb(18, 27, 40))
+                .inner_margin(egui::Margin::symmetric(22, 12))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.heading(egui::RichText::new("SNAPSHOT").size(22.0).strong().color(egui::Color32::from_rgb(232, 240, 250)));
-                        ui.label(egui::RichText::new("DATA WORKSPACE  /  2.0").small().color(egui::Color32::from_rgb(125, 151, 180)));
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.heading(egui::RichText::new("SNAPSHOT").size(21.0).strong().color(egui::Color32::from_rgb(239, 245, 252)));
+                                ui.label(egui::RichText::new("2.0  /  DATA WORKSPACE").small().strong().color(egui::Color32::from_rgb(111, 151, 194)));
+                            });
+                            ui.label(egui::RichText::new(page_subtitle).small().color(egui::Color32::from_rgb(147, 165, 188)));
+                        });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let (label, color) = if busy {
-                                ("● ВЫПОЛНЯЕТСЯ", egui::Color32::from_rgb(238, 183, 83))
+                            let (label, color, dot) = if busy {
+                                ("ВЫПОЛНЯЕТСЯ", egui::Color32::from_rgb(241, 190, 101), "●")
                             } else if ready {
-                                ("● БАЗА ГОТОВА", egui::Color32::from_rgb(91, 196, 145))
+                                ("ХРАНИЛИЩЕ ГОТОВО", egui::Color32::from_rgb(111, 211, 159), "●")
                             } else {
-                                ("○ ПОДКЛЮЧЕНИЕ", egui::Color32::from_gray(155))
+                                ("ПОДКЛЮЧЕНИЕ", egui::Color32::from_gray(160), "○")
                             };
                             egui::Frame::new()
-                                .fill(egui::Color32::from_rgb(31, 43, 58))
-                                .corner_radius(egui::CornerRadius::same(7))
-                                .inner_margin(egui::Margin::symmetric(9, 5))
+                                .fill(egui::Color32::from_rgb(29, 42, 59))
+                                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(51, 72, 96)))
+                                .corner_radius(egui::CornerRadius::same(8))
+                                .inner_margin(egui::Margin::symmetric(12, 7))
                                 .show(ui, |ui| {
-                                    ui.label(egui::RichText::new(label).small().strong().color(color));
+                                    ui.label(egui::RichText::new(format!("{dot}  {label}")).small().strong().color(color));
                                 });
                         });
                     });
-                    ui.add_space(3.0);
-                    ui.label(egui::RichText::new(&self.status).small().color(egui::Color32::from_rgb(160, 177, 197)));
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(page_title).strong().color(egui::Color32::from_rgb(221, 232, 246)));
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new("·").color(egui::Color32::from_gray(100)));
+                        ui.label(egui::RichText::new(&self.status).small().color(egui::Color32::from_rgb(158, 177, 200)));
+                    });
                 });
         });
-        egui::Panel::left("navigation").resizable(false).default_size(196.0).show(ui, |ui| {
-            ui.add_space(14.0);
-            ui.label(egui::RichText::new("РАБОЧЕЕ ПРОСТРАНСТВО").small().strong().color(egui::Color32::from_rgb(119, 145, 174)));
-            ui.add_space(10.0);
-            for (page, label) in Page::all() {
-                let active = self.page == page;
-                let fill = if active { egui::Color32::from_rgb(35, 67, 103) } else { egui::Color32::TRANSPARENT };
-                let stroke = if active { egui::Stroke::new(1.0, egui::Color32::from_rgb(62, 117, 174)) } else { egui::Stroke::NONE };
-                let button = egui::Button::new(
-                    egui::RichText::new(format!("  {label}"))
-                        .color(if active { egui::Color32::from_rgb(226, 239, 252) } else { egui::Color32::from_rgb(184, 195, 208) })
-                        .strong()
-                ).fill(fill).stroke(stroke).min_size(egui::vec2(ui.available_width(), 38.0));
-                if ui.add(button).clicked() { self.page = page; }
-                ui.add_space(3.0);
+        egui::Panel::left("navigation").resizable(false).default_size(226.0).show(ui, |ui| {
+            ui.add_space(18.0);
+            ui.label(egui::RichText::new("РАБОЧИЕ РАЗДЕЛЫ").small().strong().color(egui::Color32::from_rgb(112, 145, 182)));
+            ui.add_space(9.0);
+            let nav_groups: [(&str, &[(Page, &str, &str)]); 3] = [
+                ("АНАЛИТИКА", &[(Page::Overview, "⌂", "Обзор"), (Page::Matching, "⇄", "Сопоставление"), (Page::Results, "▤", "Результаты")]),
+                ("ДАННЫЕ", &[(Page::Import, "＋", "Импорт данных"), (Page::Monitoring, "◷", "Мониторинг")]),
+                ("СИСТЕМА", &[(Page::Journal, "≡", "Журнал операций"), (Page::Settings, "⚙", "Настройки")]),
+            ];
+            for (group, items) in nav_groups {
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new(group).small().strong().color(egui::Color32::from_rgb(100, 125, 154)));
+                ui.add_space(4.0);
+                for (page, glyph, label) in items {
+                    let active = self.page == page;
+                    let fill = if active { egui::Color32::from_rgb(35, 76, 119) } else { egui::Color32::TRANSPARENT };
+                    let stroke = if active { egui::Stroke::new(1.0, egui::Color32::from_rgb(67, 127, 184)) } else { egui::Stroke::NONE };
+                    let button = egui::Button::new(
+                        egui::RichText::new(format!(" {glyph}    {label}"))
+                            .size(14.0)
+                            .color(if active { egui::Color32::from_rgb(240, 247, 255) } else { egui::Color32::from_rgb(178, 193, 211) })
+                            .strong()
+                    ).fill(fill).stroke(stroke).corner_radius(egui::CornerRadius::same(7))
+                        .min_size(egui::vec2(ui.available_width(), 42.0));
+                    if ui.add(button).clicked() { self.page = page; }
+                    ui.add_space(3.0);
+                }
             }
-            ui.add_space(20.0);
-            ui.separator();
-            ui.label(if ready { "● База подключена" } else { "◌ Подключение…" });
-            ui.label(format!("{} источников", self.sources.len()));
-            ui.label(format!("{records} записей"));
+            ui.add_space(16.0);
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgb(22, 33, 48))
+                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(43, 59, 79)))
+                .corner_radius(egui::CornerRadius::same(9))
+                .inner_margin(egui::Margin::symmetric(11, 10))
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new("ЛОКАЛЬНЫЙ ИНДЕКС").small().strong().color(egui::Color32::from_rgb(119, 151, 187)));
+                    ui.add_space(5.0);
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("●").color(if ready { egui::Color32::from_rgb(111, 211, 159) } else { egui::Color32::from_gray(145) }));
+                        ui.label(if ready { "Подключён" } else { "Подключение…" });
+                    });
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(format!("{} источников", self.sources.len())).strong().color(egui::Color32::from_rgb(224, 234, 246)));
+                    ui.label(egui::RichText::new(format!("{records} записей")).small().color(egui::Color32::from_rgb(151, 170, 192)));
+                });
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                 ui.separator();
-                ui.label(egui::RichText::new("SNAPSHOT 2.0 · LOCAL").small().color(egui::Color32::from_gray(145)));
+                ui.label(egui::RichText::new("SNAPSHOT 2.0  ·  LOCAL FIRST").small().color(egui::Color32::from_gray(125)));
             });
         });
         egui::CentralPanel::default().show(ui, |ui| {
