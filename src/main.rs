@@ -46,7 +46,6 @@ fn main() -> eframe::Result<()> {
             style.visuals.window_fill = egui::Color32::from_rgb(22, 31, 45);
             style.visuals.faint_bg_color = egui::Color32::from_rgb(28, 40, 56);
             style.visuals.extreme_bg_color = egui::Color32::from_rgb(10, 16, 25);
-            style.visuals.code_bg_color = egui::Color32::from_rgb(13, 21, 32);
             style.visuals.selection.bg_fill = egui::Color32::from_rgb(39, 91, 145);
             style.visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(105, 169, 229));
             style.visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(22, 32, 46);
