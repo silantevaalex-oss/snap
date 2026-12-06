@@ -55,7 +55,7 @@ try {
     )
     $sourceArchive = [IO.Compression.ZipFile]::OpenRead($sourceZip)
     try {
-        $sourceEntries = @($sourceArchive.Entries | ForEach-Object { $_.FullName })
+        $sourceEntries = @($sourceArchive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
         foreach ($requiredEntry in @('.gitignore', '.gitattributes', 'Cargo.toml', 'Cargo.lock', 'src/app.rs', 'tests/core_tests.rs')) {
             if ($sourceEntries -notcontains $requiredEntry) { throw "Source archive is missing: $requiredEntry" }
         }
