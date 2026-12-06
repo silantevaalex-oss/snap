@@ -980,9 +980,8 @@ impl eframe::App for SnapshotApp{
             ui.painter().rect_filled(ui.max_rect(), egui::CornerRadius::ZERO, egui::Color32::from_rgb(10, 17, 28));
             ui.visuals_mut().widgets.inactive.fg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(226, 235, 246));
             ui.visuals_mut().widgets.hovered.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
-            let nav_groups: [NavGroup; 2] = [
-                ("РАБОТА", &[(Page::Overview, "⌂", "Сопоставление папок"), (Page::Results, "▤", "Результаты"), (Page::Monitoring, "◷", "Мониторинг")]),
-                ("СИСТЕМА", &[(Page::Journal, "≡", "Журнал операций"), (Page::Settings, "⚙", "Настройки")]),
+            let nav_groups: [NavGroup; 1] = [
+                ("РАБОТА", &[(Page::Overview, "⌂", "Сопоставить всё"), (Page::Results, "▤", "Результаты")]),
             ];
             for (group, items) in nav_groups {
                 ui.add_space(8.0);
@@ -1059,19 +1058,6 @@ impl eframe::App for SnapshotApp{
                             }
                         });
                         ui.add_space(14.0);
-                        egui::Frame::new()
-                            .fill(egui::Color32::from_rgb(17, 29, 43))
-                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(52, 75, 101)))
-                            .corner_radius(egui::CornerRadius::same(10))
-                            .inner_margin(egui::Margin::symmetric(16, 14))
-                            .show(ui, |ui| {
-                                ui.label(egui::RichText::new("КАК РАБОТАЕТ").small().strong().color(egui::Color32::from_rgb(145, 174, 207)));
-                                ui.add_space(5.0);
-                                ui.label("1. Snapshot находит все CSV, TSV, JSONL, TXT и HEX файлы, включая GZIP, в обеих папках.");
-                                ui.label("2. Неизменившиеся файлы берутся из готового индекса. Новые и изменённые индексируются автоматически в фоне.");
-                                ui.label("3. Выполняется точное сопоставление каждого эталонного файла со всеми файлами результатов.");
-                                ui.label(egui::RichText::new(r"4. Один общий CSV сохраняется в D:\puzzle-lab-v3\dist\results\resuits.").strong().color(egui::Color32::from_rgb(125, 215, 171)));
-                            });
                         ui.add_space(14.0);
                         let button = egui::Button::new(
                             egui::RichText::new(if self.folder_compare_rx.is_some() { "СОПОСТАВЛЕНИЕ ВЫПОЛНЯЕТСЯ…" } else { "⇄  СОПОСТАВИТЬ ВСЁ" })
@@ -1131,26 +1117,6 @@ impl eframe::App for SnapshotApp{
                                     }
                                 });
                         }
-                        ui.add_space(12.0);
-                        ui.collapsing("Все найденные файлы", |ui| {
-                            ui.columns(2, |columns| {
-                                for (index, (title, files)) in [
-                                    (r"D:\baza", &self.reference_files),
-                                    (r"dist\results", &self.candidate_files),
-                                ].into_iter().enumerate() {
-                                    columns[index].strong(format!("{title} · {} файлов", files.len()));
-                                    egui::ScrollArea::vertical().max_height(280.0).show(&mut columns[index], |ui| {
-                                        for file in files {
-                                            ui.label(egui::RichText::new(format!(
-                                                "{} · {:.1} MiB",
-                                                file.path.display(),
-                                                file.size_bytes as f64 / 1024.0 / 1024.0
-                                            )).small().color(egui::Color32::from_rgb(193, 207, 225)));
-                                        }
-                                    });
-                                }
-                            });
-                        });
                     }
                     Page::Import => {
                         ui.label(egui::RichText::new("Добавьте файл в локальный индекс Snapshot. Исходный файл останется на диске.").color(egui::Color32::from_rgb(190, 204, 221)));
