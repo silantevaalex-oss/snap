@@ -39,6 +39,8 @@ pub struct FolderMatchPreview {
 }
 
 #[derive(Debug, Clone)]
+type FolderCompareWorkResult = (Vec<i64>, Vec<i64>, u64, String, Vec<FolderMatchPreview>);
+
 pub struct FolderCompareSummary {
     pub reference_files: usize,
     pub candidate_files: usize,
@@ -200,7 +202,7 @@ pub fn run_folder_compare(
     )?;
     let mut warnings = Vec::new();
     let mut done = 0usize;
-    let result = (|| -> Result<(Vec<i64>, Vec<i64>, u64, String, Vec<FolderMatchPreview>)> {
+    let result = (|| -> Result<FolderCompareWorkResult> {
         let reference_ids = index_group(
             db, &reference_files, "эталонной папки", &progress, &import_progress,
             &cancel, &mut done, total, &mut warnings,
