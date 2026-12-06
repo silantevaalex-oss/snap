@@ -59,6 +59,9 @@ pub struct SnapshotApp{
     source_name:String,
     db:Option<Database>,
     sources:Vec<SourceInfo>,
+    source_search:String,
+    source_status_filter:String,
+    source_sort_desc:bool,
     selected_source_id:Option<i64>,
     confirm_delete_source:Option<i64>,
     discovered_files:Vec<DiscoveredFile>,
@@ -138,7 +141,7 @@ impl SnapshotApp{
         });
         Self{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
-            db:None,sources:vec![],selected_source_id:None,confirm_delete_source:None,discovered_files:vec![],startup_rx:Some(startup_rx),discovery_rx:None,source_refresh_rx:None,delete_source_rx:None,data_dir_switch_rx:None,
+            db:None,sources:vec![],source_search:String::new(),source_status_filter:"all".into(),source_sort_desc:true,selected_source_id:None,confirm_delete_source:None,discovered_files:vec![],startup_rx:Some(startup_rx),discovery_rx:None,source_refresh_rx:None,delete_source_rx:None,data_dir_switch_rx:None,
             left_id:String::new(),right_id:String::new(),match_count:None,
             status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,multi_cancel:Arc::new(AtomicBool::new(false)),multi_interrupt:Arc::new(Mutex::new(None)),all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),self_test_rx:None,self_test_status:"Не запускался".into(),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
@@ -955,7 +958,51 @@ impl eframe::App for SnapshotApp{
                                     ui.add_space(12.0);
                                 });
                             } else {
-                                let sources = self.sources.clone();
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.add(egui::TextEdit::singleline(&mut self.source_search)
+                                        .hint_text("Поиск по названию или пути…")
+                                        .desired_width(240.0));
+                                    egui::ComboBox::from_id_salt("source_status_filter")
+                                        .selected_text(match self.source_status_filter.as_str() {
+                                            "completed" => "Готовые",
+                                            "running" => "Импортируются",
+                                            "paused" => "Приостановлены",
+                                            "failed" => "С ошибкой",
+                                            "pending" => "Ожидают",
+                                            _ => "Все статусы",
+                                        })
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(&mut self.source_status_filter, "all".into(), "Все статусы");
+                                            ui.selectable_value(&mut self.source_status_filter, "completed".into(), "Готовые");
+                                            ui.selectable_value(&mut self.source_status_filter, "running".into(), "Импортируются");
+                                            ui.selectable_value(&mut self.source_status_filter, "paused".into(), "Приостановлены");
+                                            ui.selectable_value(&mut self.source_status_filter, "failed".into(), "С ошибкой");
+                                            ui.selectable_value(&mut self.source_status_filter, "pending".into(), "Ожидают");
+                                        });
+                                    if ui.button(if self.source_sort_desc { "Сначала новые ↓" } else { "Сначала старые ↑" }).clicked() {
+                                        self.source_sort_desc = !self.source_sort_desc;
+                                    }
+                                    if ui.small_button("Сбросить").clicked() {
+                                        self.source_search.clear();
+                                        self.source_status_filter = "all".into();
+                                        self.source_sort_desc = true;
+                                    }
+                                });
+                                let needle = self.source_search.trim().to_lowercase();
+                                let mut sources = self.sources.iter()
+                                    .filter(|source| self.source_status_filter == "all" || source.status == self.source_status_filter)
+                                    .filter(|source| needle.is_empty()
+                                        || source.name.to_lowercase().contains(&needle)
+                                        || source.path.to_lowercase().contains(&needle))
+                                    .cloned()
+                                    .collect::<Vec<_>>();
+                                sources.sort_by_key(|source| source.id);
+                                if self.source_sort_desc { sources.reverse(); }
+                                ui.label(egui::RichText::new(format!("Показано {} из {} источников", sources.len(), self.sources.len()))
+                                    .small().color(egui::Color32::from_gray(145)));
+                                if sources.is_empty() {
+                                    ui.label("По заданным условиям источники не найдены.");
+                                }
                                 egui::Grid::new("sources_overview").striped(true).show(ui, |ui| {
                                     ui.strong("Источник / файл"); ui.strong("Записей"); ui.strong("Статус"); ui.strong("ID"); ui.strong(""); ui.end_row();
                                     for source in &sources {
