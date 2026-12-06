@@ -1156,7 +1156,7 @@ impl eframe::App for SnapshotApp{
                                 if self.discovery_rx.is_some() { ui.spinner(); ui.label("Сканирование папки…"); }
                                 else { ui.label("Выберите файл — автоматического импорта нет."); }
                             });
-                            for file in self.discovered_files.clone() {
+                            for file in &self.discovered_files {
                                 ui.horizontal(|ui| {
                                     ui.label("▤");
                                     ui.vertical(|ui| {
@@ -1226,21 +1226,21 @@ impl eframe::App for SnapshotApp{
                         ui.add_space(10.0);
                         ui.heading("Точное сопоставление");
                         ui.label("Выберите два источника. Совпадение подтверждается запросом к SQLite.");
-                        let sources = self.sources.clone();
+                        let sources = &self.sources;
                         ui.add_space(10.0);
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
                                     ui.label("ИСТОЧНИК A");
                                     egui::ComboBox::from_id_salt("source_a").selected_text(source_label(&self.sources, &self.left_id)).show_ui(ui, |ui| {
-                                        for s in &sources { ui.selectable_value(&mut self.left_id, s.id.to_string(), format!("{} · #{}", s.name, s.id)); }
+                                        for s in sources { ui.selectable_value(&mut self.left_id, s.id.to_string(), format!("{} · #{}", s.name, s.id)); }
                                     });
                                 });
                                 ui.add_space(12.0);
                                 ui.vertical(|ui| {
                                     ui.label("ИСТОЧНИК B");
                                     egui::ComboBox::from_id_salt("source_b").selected_text(source_label(&self.sources, &self.right_id)).show_ui(ui, |ui| {
-                                        for s in &sources { ui.selectable_value(&mut self.right_id, s.id.to_string(), format!("{} · #{}", s.name, s.id)); }
+                                        for s in sources { ui.selectable_value(&mut self.right_id, s.id.to_string(), format!("{} · #{}", s.name, s.id)); }
                                     });
                                 });
                                 if ui.small_button("⇄ Поменять местами A и B").clicked() {
