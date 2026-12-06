@@ -6,6 +6,8 @@ use crate::{database::{Database, OperationEntry, ImportErrorEntry}, discovery::{
 
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Page{Overview,Import,Matching,Results,Monitoring,Journal,Settings}
+type NavItem = (Page, &'static str, &'static str);
+type NavGroup = (&'static str, &'static [NavItem]);
 fn source_status_label(status: &str) -> &'static str {
     match status {
         "completed" => "ГОТОВ",
@@ -871,7 +873,7 @@ impl eframe::App for SnapshotApp{
             ui.add_space(18.0);
             ui.label(egui::RichText::new("РАБОЧИЕ РАЗДЕЛЫ").small().strong().color(egui::Color32::from_rgb(112, 145, 182)));
             ui.add_space(9.0);
-            let nav_groups: [(&str, &[(Page, &str, &str)]); 3] = [
+            let nav_groups: [NavGroup; 3] = [
                 ("АНАЛИТИКА", &[(Page::Overview, "⌂", "Обзор"), (Page::Matching, "⇄", "Сопоставление"), (Page::Results, "▤", "Результаты")]),
                 ("ДАННЫЕ", &[(Page::Import, "＋", "Импорт данных"), (Page::Monitoring, "◷", "Мониторинг")]),
                 ("СИСТЕМА", &[(Page::Journal, "≡", "Журнал операций"), (Page::Settings, "⚙", "Настройки")]),
