@@ -1323,7 +1323,7 @@ impl eframe::App for SnapshotApp{
                                     ui.label(format!("Выбрано: {} / 200", self.multi_selected.len()));
                                 });
                                 egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                                    for source in &sources {
+                                    for source in sources {
                                         let mut selected = self.multi_selected.contains(&source.id);
                                         if ui.checkbox(&mut selected, format!("{} · {} записей · {} · #{}",source.name,source.record_count,source_status_label(&source.status),source.id)).changed() {
                                             if selected && self.multi_selected.len() < 200 { self.multi_selected.push(source.id); }
@@ -1572,7 +1572,7 @@ impl eframe::App for SnapshotApp{
                                     ui.label(egui::RichText::new("СТАТУС").small().strong().color(egui::Color32::from_gray(145)));
                                     ui.label(egui::RichText::new("ID").small().strong().color(egui::Color32::from_gray(145)));
                                     ui.end_row();
-                                    for source in &sources {
+                                    for source in sources {
                                         ui.label(egui::RichText::new(&source.name).strong());
                                         ui.label(egui::RichText::new(source.record_count.to_string()).monospace());
                                         ui.label(egui::RichText::new(source_status_label(&source.status))
@@ -1590,7 +1590,7 @@ impl eframe::App for SnapshotApp{
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.label(egui::RichText::new("СТРОК В ТЕКУЩЕЙ ВЫБОРКЕ").small().color(egui::Color32::from_gray(145)));
                             ui.heading(egui::RichText::new(self.match_count.map(|n| n.to_string()).unwrap_or_else(|| "Ожидание результата…".into())).size(30.0));
-                            ui.label(format!("A: {}    B: {}", source_label(&self.left_id), source_label(&self.right_id)));
+                            ui.label(format!("A: {}    B: {}", source_label(&self.sources, &self.left_id), source_label(&self.sources, &self.right_id)));
                         });
                         ui.horizontal_wrapped(|ui| {
                             ui.label(egui::RichText::new(format!("На странице: {}", self.match_preview.len())).small().strong().color(egui::Color32::from_rgb(190, 202, 217)));
