@@ -239,6 +239,9 @@ impl Database {
                 let same_content = fingerprint.is_some() && existing_hash.as_deref() == fingerprint;
                 if same_path {
                     if same_content { return Ok(id); }
+                    if fingerprint.is_none() {
+                        anyhow::bail!("этот путь уже зарегистрирован; для изменения набора используйте потоковую переиндексацию");
+                    }
                     self.conn.execute("DELETE FROM sources WHERE id=?1", [id])?;
                     break;
                 }
