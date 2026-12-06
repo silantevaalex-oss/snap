@@ -889,7 +889,7 @@ impl eframe::App for SnapshotApp{
                 ui.label(egui::RichText::new(group).small().strong().color(egui::Color32::from_rgb(100, 125, 154)));
                 ui.add_space(4.0);
                 for (page, glyph, label) in items {
-                    let active = self.page == page;
+                    let active = self.page == *page;
                     let fill = if active { egui::Color32::from_rgb(35, 76, 119) } else { egui::Color32::TRANSPARENT };
                     let stroke = if active { egui::Stroke::new(1.0, egui::Color32::from_rgb(67, 127, 184)) } else { egui::Stroke::NONE };
                     let button = egui::Button::new(
@@ -899,7 +899,7 @@ impl eframe::App for SnapshotApp{
                             .strong()
                     ).fill(fill).stroke(stroke).corner_radius(egui::CornerRadius::same(7))
                         .min_size(egui::vec2(ui.available_width(), 42.0));
-                    if ui.add(button).clicked() { self.page = page; }
+                    if ui.add(button).clicked() { self.page = *page; }
                     ui.add_space(3.0);
                 }
             }
