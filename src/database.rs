@@ -176,6 +176,30 @@ impl Database {
         Ok(())
     }
 
+    pub fn completed_source_for_path_fingerprint(
+        &self,
+        path: &Path,
+        fingerprint: &str,
+    ) -> Result<Option<(i64, u64)>> {
+        let candidate = normalized_path_key(path);
+        let mut statement = self.conn.prepare(
+            "SELECT id,path,record_count FROM sources
+             WHERE content_sha256=?1 AND status='completed'"
+        )?;
+        let rows = statement.query_map([fingerprint], |row| Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, i64>(2)?,
+        )))?;
+        for row in rows {
+            let (id, existing_path, count) = row?;
+            if normalized_path_key(Path::new(&existing_path)) == candidate {
+                return Ok(Some((id, count.max(0) as u64)));
+            }
+        }
+        Ok(None)
+    }
+
     pub fn create_source(&mut self, name: &str, path: &str) -> Result<i64> {
         self.create_source_fingerprinted(name, path, None)
     }
@@ -200,18 +224,15 @@ impl Database {
                 row.get::<_, Option<String>>(2)?,
                 row.get::<_, String>(3)?,
             )))?;
-            for row in rows {
-                let (id, existing_path, existing_hash, status) = row?;
+            let existing_rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+            drop(statement);
+            for (id, existing_path, existing_hash, _status) in existing_rows {
                 let same_path = normalized_path_key(Path::new(&existing_path)) == candidate_key;
                 let same_content = fingerprint.is_some() && existing_hash.as_deref() == fingerprint;
                 if same_path {
-                    if same_content && status != "completed" {
-                        // Replaying the same source from byte zero is safe for
-                        // plain and GZIP inputs: committed rows are ignored by
-                        // the unique source/value index, and errors are unique.
-                        return Ok(id);
-                    }
-                    anyhow::bail!("этот путь уже зарегистрирован; для изменения набора удалите прежний источник");
+                    if same_content { return Ok(id); }
+                    self.conn.execute("DELETE FROM sources WHERE id=?1", [id])?;
+                    break;
                 }
                 if same_content {
                     anyhow::bail!("файл с идентичным содержимым уже зарегистрирован под другим путём");

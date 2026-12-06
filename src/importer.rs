@@ -69,6 +69,16 @@ pub fn import_file_with_progress(
         state.message = "Подготовка источника: вычисление SHA-256…".into();
     }
     let fingerprint = fingerprint_file(path, &progress, &cancel)?;
+    if let Some((source_id, record_count)) = db.completed_source_for_path_fingerprint(path, &fingerprint)? {
+        let stats = ImportStats {
+            source_id, records_read: record_count, records_inserted: 0,
+            duplicates: 0, errors: 0, bytes_read: bytes_total, bytes_total,
+            finished: true,
+            message: "Файл не изменился · готовый индекс использован повторно".into(),
+        };
+        if let Ok(mut state) = progress.lock() { *state = stats.clone(); }
+        return Ok(stats);
+    }
     if let Ok(mut state) = progress.lock() {
         state.bytes_read = 0;
         state.message = "Хеш готов · начинается чтение данных".into();

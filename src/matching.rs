@@ -124,6 +124,61 @@ pub fn export_matches(conn:&Connection,left:i64,right:i64,path:&Path)->Result<u6
     Ok(count)
 }
 
+
+pub fn export_folder_matches(
+    conn: &Connection,
+    reference_ids: &[i64],
+    candidate_ids: &[i64],
+    path: &Path,
+) -> Result<u64> {
+    if reference_ids.is_empty() || candidate_ids.is_empty() {
+        anyhow::bail!("обе группы источников должны содержать хотя бы один готовый файл");
+    }
+    let left_marks = vec!["?"; reference_ids.len()].join(",");
+    let right_marks = vec!["?"; candidate_ids.len()].join(",");
+    let sql = format!(
+        "SELECT a.value,sa.name,a.field_name,a.record_no,a.raw_value,
+                sb.name,b.field_name,b.record_no,b.raw_value
+         FROM records a
+         INNER JOIN records b ON b.value=a.value
+         INNER JOIN sources sa ON sa.id=a.source_id
+         INNER JOIN sources sb ON sb.id=b.source_id
+         WHERE a.source_id IN ({left_marks})
+           AND b.source_id IN ({right_marks})
+         ORDER BY a.value,sa.name,sb.name"
+    );
+    let (file, mut guard) = ExportFileGuard::create(path)?;
+    let mut writer = csv::Writer::from_writer(file);
+    writer.write_record([
+        "address","reference_file","reference_field","reference_record_no","reference_raw",
+        "candidate_file","candidate_field","candidate_record_no","candidate_raw"
+    ])?;
+    let values = reference_ids.iter().chain(candidate_ids.iter())
+        .copied().map(rusqlite::types::Value::Integer).collect::<Vec<_>>();
+    let mut statement = conn.prepare(&sql)?;
+    let mut rows = statement.query(rusqlite::params_from_iter(values.iter()))?;
+    let mut count = 0u64;
+    while let Some(row) = rows.next()? {
+        let address: String = row.get(0)?;
+        let reference_name: String = row.get(1)?;
+        let reference_field: String = row.get(2)?;
+        let reference_record: i64 = row.get(3)?;
+        let reference_raw: String = row.get(4)?;
+        let candidate_name: String = row.get(5)?;
+        let candidate_field: String = row.get(6)?;
+        let candidate_record: i64 = row.get(7)?;
+        let candidate_raw: String = row.get(8)?;
+        writer.write_record([
+            address,reference_name,reference_field,reference_record.to_string(),reference_raw,
+            candidate_name,candidate_field,candidate_record.to_string(),candidate_raw
+        ])?;
+        count += 1;
+    }
+    writer.flush()?;
+    guard.commit();
+    Ok(count)
+}
+
 pub fn sample_matches(conn:&Connection,left:i64,right:i64,limit:usize)->Result<Vec<MatchRow>>{
     let limit = limit.clamp(1, 500);
     let mut stmt=conn.prepare(

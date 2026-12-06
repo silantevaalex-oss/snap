@@ -11,3 +11,4 @@ pub mod diagnostics;
 pub mod resources;
 pub mod multi_matching;
 pub mod self_test;
+pub mod folder_compare;
