@@ -38,9 +38,9 @@ pub struct FolderMatchPreview {
     pub candidate_file: String,
 }
 
-#[derive(Debug, Clone)]
 type FolderCompareWorkResult = (Vec<i64>, Vec<i64>, u64, String, Vec<FolderMatchPreview>);
 
+#[derive(Debug, Clone)]
 pub struct FolderCompareSummary {
     pub reference_files: usize,
     pub candidate_files: usize,
