@@ -337,8 +337,8 @@ mod result_page_tests {
         ).unwrap();
         assert_eq!(count, 2);
         let contents = std::fs::read_to_string(output).unwrap();
-        assert!(contents.contains("reference-a"));
-        assert!(contents.contains("candidate-b"));
+        assert!(contents.contains("ref-a.txt"));
+        assert!(contents.contains("candidate-b.txt"));
     }
 
 }
