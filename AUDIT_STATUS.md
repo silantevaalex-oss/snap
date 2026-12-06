@@ -115,3 +115,16 @@ Do not label this build production-ready until all incomplete blocking requireme
 - The release artifact is a complete package: `snapshot.exe`, portable ZIP, source ZIP, offline dependency ZIP, test report and SHA-256 manifest. Retention is 30 days.
 - The CI report explicitly marks graphical runtime checks on the target laptop as not performed. Passing CI is not a substitute for launching the GUI and testing real user data on Windows.
 - Release remains **DEVELOPMENT BUILD / NOT PRODUCTION-READY** until the release gate above is completed, including target-laptop import/export, cancellation/restart and performance checks.
+
+
+## Folder-based automatic comparison workflow (2026-12-06)
+
+- Default reference folder: `D:\\baza`.
+- Default candidate folder: `D:\\puzzle-lab-v3\\dist\\results`.
+- Output folder: `D:\\puzzle-lab-v3\\dist\\results\\resuits`; excluded from recursive candidate discovery.
+- Startup inventory reads only directory entries and metadata; no file content hashing, diagnostics, decompression or parsing occurs during UI startup.
+- Normal workflow uses one action: **Сопоставить всё**. The manual import/diagnostic route is no longer in the primary navigation.
+- During comparison, unchanged completed indexes are reused after streaming SHA-256 verification; new/changed files are indexed in a worker. GZIP is streamed.
+- One combined CSV is generated with source filename and record provenance for both sides.
+- Added tests for recursive inventory exclusion and cross-folder matching across multiple sources.
+- Remaining target-machine gate: verify the exact Blockchair TSV header/encoding and a real large GZIP import against the user's files; measure first-run and repeat-run times on D:.

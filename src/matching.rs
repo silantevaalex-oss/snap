@@ -316,4 +316,29 @@ mod result_page_tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].value, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT");
     }
+    #[test]
+    fn folder_export_matches_each_candidate_against_all_reference_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("folder.sqlite")).unwrap();
+        let reference_a = db.create_source("reference-a", dir.path().join("ref-a.txt").to_str().unwrap()).unwrap();
+        let reference_b = db.create_source("reference-b", dir.path().join("ref-b.txt").to_str().unwrap()).unwrap();
+        let candidate_a = db.create_source("candidate-a", dir.path().join("candidate-a.txt").to_str().unwrap()).unwrap();
+        let candidate_b = db.create_source("candidate-b", dir.path().join("candidate-b.txt").to_str().unwrap()).unwrap();
+        db.add_one_for_test(reference_a, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT", 1).unwrap();
+        db.add_one_for_test(reference_b, "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy", 1).unwrap();
+        db.add_one_for_test(candidate_a, "1BoatSLRHtKNngkdXEeobR76b53LETtpyT", 7).unwrap();
+        db.add_one_for_test(candidate_b, "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy", 9).unwrap();
+        let output = dir.path().join("folder-matches.csv");
+        let count = export_folder_matches(
+            &db.conn,
+            &[reference_a, reference_b],
+            &[candidate_a, candidate_b],
+            &output,
+        ).unwrap();
+        assert_eq!(count, 2);
+        let contents = std::fs::read_to_string(output).unwrap();
+        assert!(contents.contains("reference-a"));
+        assert!(contents.contains("candidate-b"));
+    }
+
 }
