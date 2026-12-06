@@ -1122,8 +1122,8 @@ impl eframe::App for SnapshotApp{
                         ui.collapsing("Состав папок (первые 20 файлов)", |ui| {
                             ui.columns(2, |columns| {
                                 for (index, (title, files)) in [
-                                    ("D:\baza", &self.reference_files),
-                                    ("dist\results", &self.candidate_files),
+                                    (r"D:\baza", &self.reference_files),
+                                    (r"dist\results", &self.candidate_files),
                                 ].into_iter().enumerate() {
                                     columns[index].strong(title);
                                     for file in files.iter().take(20) {
