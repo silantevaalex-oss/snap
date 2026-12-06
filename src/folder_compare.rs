@@ -32,6 +32,13 @@ pub struct FolderCompareProgress {
 }
 
 #[derive(Debug, Clone)]
+pub struct FolderMatchPreview {
+    pub address: String,
+    pub reference_file: String,
+    pub candidate_file: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct FolderCompareSummary {
     pub reference_files: usize,
     pub candidate_files: usize,
@@ -39,6 +46,7 @@ pub struct FolderCompareSummary {
     pub skipped_files: usize,
     pub matches: u64,
     pub output_path: String,
+    pub preview: Vec<FolderMatchPreview>,
     pub warnings: Vec<String>,
 }
 
@@ -108,6 +116,7 @@ fn set_phase(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn index_group(
     db: &mut Database,
     files: &[FolderCompareFile],
@@ -148,6 +157,21 @@ fn index_group(
     Ok(source_ids)
 }
 
+fn read_preview(path: &Path, limit: usize) -> Result<Vec<FolderMatchPreview>> {
+    let mut reader = csv::Reader::from_path(path)
+        .with_context(|| format!("не удалось прочитать отчёт {}", path.display()))?;
+    let mut preview = Vec::new();
+    for record in reader.records().take(limit) {
+        let record = record?;
+        preview.push(FolderMatchPreview {
+            address: record.get(0).unwrap_or_default().to_owned(),
+            reference_file: record.get(1).unwrap_or_default().to_owned(),
+            candidate_file: record.get(5).unwrap_or_default().to_owned(),
+        });
+    }
+    Ok(preview)
+}
+
 /// Indexes only new/changed files, then compares every reference source against
 /// every candidate source. The caller runs this function on a background worker.
 pub fn run_folder_compare(
@@ -176,7 +200,7 @@ pub fn run_folder_compare(
     )?;
     let mut warnings = Vec::new();
     let mut done = 0usize;
-    let result = (|| -> Result<(Vec<i64>, Vec<i64>, u64, String)> {
+    let result = (|| -> Result<(Vec<i64>, Vec<i64>, u64, String, Vec<FolderMatchPreview>)> {
         let reference_ids = index_group(
             db, &reference_files, "эталонной папки", &progress, &import_progress,
             &cancel, &mut done, total, &mut warnings,
@@ -195,13 +219,14 @@ pub fn run_folder_compare(
             anyhow::bail!("сопоставление остановлено пользователем");
         }
         set_phase(&progress, "Поиск точных совпадений", "SQLite · индекс двух папок", total, total);
-        let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
         let output_path = output_dir.join(format!("matches_{stamp}.csv"));
         let count = matching::export_folder_matches(&db.conn, &reference_ids, &candidate_ids, &output_path)?;
-        Ok((reference_ids, candidate_ids, count, output_path.display().to_string()))
+        let preview = read_preview(&output_path, 100)?;
+        Ok((reference_ids, candidate_ids, count, output_path.display().to_string(), preview))
     })();
     match result {
-        Ok((reference_ids, candidate_ids, count, output_path)) => {
+        Ok((reference_ids, candidate_ids, count, output_path, preview)) => {
             let _ = db.finish_operation(operation_id, "completed", Some(count), None);
             set_phase(&progress, "Готово", "", total, total);
             if let Ok(mut state) = progress.lock() { state.matches = count; }
@@ -212,6 +237,7 @@ pub fn run_folder_compare(
                 skipped_files: warnings.len(),
                 matches: count,
                 output_path,
+                preview,
                 warnings,
             })
         }

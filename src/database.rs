@@ -148,6 +148,14 @@ impl Database {
                  COMMIT;"
             )?;
         }
+        if schema_version < 6 {
+            // Identical file contents in different folders are distinct comparison
+            // sources; do not collapse them under a globally unique fingerprint.
+            conn.execute_batch(
+                "DROP INDEX IF EXISTS uq_sources_content_sha256;
+                 PRAGMA user_version=6;"
+            )?;
+        }
         // The unique (source_id, value) index already serves source-scoped
         // lookups; the older non-unique duplicate index only wastes disk.
         conn.execute_batch("DROP INDEX IF EXISTS idx_records_source_value;")?;
@@ -234,9 +242,8 @@ impl Database {
                     self.conn.execute("DELETE FROM sources WHERE id=?1", [id])?;
                     break;
                 }
-                if same_content {
-                    anyhow::bail!("файл с идентичным содержимым уже зарегистрирован под другим путём");
-                }
+                // The same bytes in another folder are still a separate source:
+                // folder comparison must retain both sides of the comparison.
             }
         }
         self.conn.execute(

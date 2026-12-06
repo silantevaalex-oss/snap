@@ -137,8 +137,8 @@ pub fn export_folder_matches(
     let left_marks = vec!["?"; reference_ids.len()].join(",");
     let right_marks = vec!["?"; candidate_ids.len()].join(",");
     let sql = format!(
-        "SELECT a.value,sa.name,a.field_name,a.record_no,a.raw_value,
-                sb.name,b.field_name,b.record_no,b.raw_value
+        "SELECT a.value,sa.path,a.field_name,a.record_no,a.raw_value,
+                sb.path,b.field_name,b.record_no,b.raw_value
          FROM records a
          INNER JOIN records b ON b.value=a.value
          INNER JOIN sources sa ON sa.id=a.source_id
