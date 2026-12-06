@@ -6,14 +6,6 @@ use crate::{database::{Database, OperationEntry, ImportErrorEntry}, discovery::{
 
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Page{Overview,Import,Matching,Results,Monitoring,Journal,Settings}
-impl Page{
-    fn all()->[(Self,&'static str);7]{[
-        (Self::Overview,"Обзор"),(Self::Import,"Добавить адреса"),(Self::Matching,"Сопоставление"),
-        (Self::Results,"Результаты"),(Self::Monitoring,"Мониторинг"),(Self::Journal,"Журнал"),
-        (Self::Settings,"Настройки")
-    ]}
-}
-
 fn source_status_label(status: &str) -> &'static str {
     match status {
         "completed" => "ГОТОВ",
