@@ -936,25 +936,26 @@ impl eframe::App for SnapshotApp{
                 }
                 match self.page {
                     Page::Overview => {
-                        ui.heading(egui::RichText::new("Обзор").size(27.0).strong());
                         ui.label(egui::RichText::new("Состояние локального хранилища и быстрый доступ к основным операциям.").color(egui::Color32::from_rgb(145, 164, 187)));
                         ui.add_space(12.0);
-                        ui.columns(3, |cols| {
+                        ui.columns(4, |cols| {
                             let metrics = [
                                 ("ИСТОЧНИКИ", self.sources.len().to_string()),
                                 ("ЗАПИСИ В ИНДЕКСЕ", records.to_string()),
+                                ("ГОТОВЫЕ НАБОРЫ", self.sources.iter().filter(|source| source.status == "completed").count().to_string()),
                                 ("СОВПАДЕНИЯ", self.match_count.map(|n| n.to_string()).unwrap_or_else(|| "—".into()))
                             ];
                             for (i, col) in cols.iter_mut().enumerate() {
                                 egui::Frame::new()
-                                    .fill(egui::Color32::from_rgb(26, 37, 52))
-                                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(48, 64, 84)))
+                                    .fill(egui::Color32::from_rgb(23, 35, 51))
+                                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(45, 64, 87)))
                                     .corner_radius(egui::CornerRadius::same(9))
-                                    .inner_margin(egui::Margin::symmetric(13, 11))
+                                    .inner_margin(egui::Margin::symmetric(14, 12))
                                     .show(col, |ui| {
-                                        ui.set_min_height(78.0);
+                                        ui.set_min_height(82.0);
                                         ui.label(egui::RichText::new(metrics[i].0).small().strong().color(egui::Color32::from_rgb(139, 160, 184)));
-                                        ui.heading(egui::RichText::new(&metrics[i].1).size(27.0).color(egui::Color32::from_rgb(232, 240, 250)));
+                                        ui.add_space(3.0);
+                                        ui.heading(egui::RichText::new(&metrics[i].1).size(26.0).strong().color(egui::Color32::from_rgb(235, 243, 252)));
                                     });
                             }
                         });
@@ -1123,7 +1124,6 @@ impl eframe::App for SnapshotApp{
                         ui.label(format!("Хранилище: {}", self.data_dir));
                     }
                     Page::Import => {
-                        ui.heading(egui::RichText::new("Импорт данных").size(30.0).strong());
                         ui.label(egui::RichText::new("Добавьте файл в локальный индекс Snapshot. Исходный файл останется на диске.").color(egui::Color32::from_rgb(190, 204, 221)));
                         ui.add_space(8.0);
                         egui::Frame::new()
@@ -1247,7 +1247,6 @@ impl eframe::App for SnapshotApp{
                         });
                     }
                     Page::Matching => {
-                        ui.heading(egui::RichText::new("Сопоставление").size(27.0).strong());
                         ui.label(egui::RichText::new("Точные пересечения между локальными наборами данных").color(egui::Color32::from_rgb(145, 164, 187)));
                         ui.label(egui::RichText::new("Важно: здесь сравниваются уже добавленные источники. Чтобы загрузить свой файл адресов, откройте «Импорт», выберите файл, проверьте его и нажмите «Добавить в Snapshot».").color(egui::Color32::from_rgb(190, 204, 221)));
                         if ui.button("＋ Открыть импорт и добавить файл").clicked() { self.page = Page::Import; }
@@ -1649,7 +1648,6 @@ impl eframe::App for SnapshotApp{
                         });
                     }
                     Page::Results => {
-                        ui.heading("Результаты сопоставления");
                         ui.add_space(8.0);
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.label(egui::RichText::new("СТРОК В ТЕКУЩЕЙ ВЫБОРКЕ").small().color(egui::Color32::from_gray(145)));
@@ -1799,7 +1797,6 @@ impl eframe::App for SnapshotApp{
                         });
                     }
                     Page::Monitoring => {
-                        ui.heading("Мониторинг");
                         let stats = self.import_stats.lock().ok().map(|s| s.clone()).unwrap_or_default();
                         let elapsed = self.import_started.map(|t| t.elapsed().as_secs_f64().max(0.001)).unwrap_or(0.0);
                         let speed = if elapsed > 0.0 { stats.bytes_read as f64 / 1048576.0 / elapsed } else { 0.0 };
@@ -1852,18 +1849,33 @@ impl eframe::App for SnapshotApp{
                                 ui.separator();
                                 ui.label(egui::RichText::new(format!("{records_per_second:.0} строк/с")).small().color(egui::Color32::from_gray(165)));
                             });
+                            ui.add_space(10.0);
                             ui.columns(4, |cols| {
-                                let values = [("ПРОЧИТАНО",format!("{:.1} MiB",stats.bytes_read as f64/1048576.0)),
-                                    ("СКОРОСТЬ",format!("{speed:.2} MiB/s")),("СТРОК",stats.records_read.to_string()),
-                                    ("ДОБАВЛЕНО",stats.records_inserted.to_string())];
-                                for (i,col) in cols.iter_mut().enumerate() { col.label(egui::RichText::new(values[i].0).small().color(egui::Color32::from_gray(145))); col.heading(&values[i].1); }
+                                let values = [
+                                    ("ПРОЧИТАНО", format!("{:.1} MiB", stats.bytes_read as f64 / 1048576.0)),
+                                    ("СКОРОСТЬ", format!("{speed:.2} MiB/s")),
+                                    ("СТРОК", stats.records_read.to_string()),
+                                    ("ДОБАВЛЕНО", stats.records_inserted.to_string())
+                                ];
+                                for (i, col) in cols.iter_mut().enumerate() {
+                                    egui::Frame::new()
+                                        .fill(egui::Color32::from_rgb(23, 35, 51))
+                                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(45, 64, 87)))
+                                        .corner_radius(egui::CornerRadius::same(8))
+                                        .inner_margin(egui::Margin::symmetric(12, 10))
+                                        .show(col, |ui| {
+                                            ui.set_min_height(70.0);
+                                            ui.label(egui::RichText::new(values[i].0).small().strong().color(egui::Color32::from_rgb(137, 159, 185)));
+                                            ui.add_space(3.0);
+                                            ui.heading(egui::RichText::new(&values[i].1).size(22.0).strong().color(egui::Color32::from_rgb(232, 241, 251)));
+                                        });
+                                }
                             });
                             ui.label(format!("Дубликаты: {} · ошибки: {} · {}",stats.duplicates,stats.errors,stats.message));
                         });
                         ui.label(&self.status);
                     }
                     Page::Journal => {
-                        ui.heading("Журнал операций");
                         ui.label(egui::RichText::new("Аудит действий Snapshot: длительность, результат, статус и ошибки исходных данных.").color(egui::Color32::from_gray(150)));
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
@@ -1969,7 +1981,6 @@ impl eframe::App for SnapshotApp{
                     }
                     Page::Settings => {
                         if self.disk_space_bytes.is_none() && self.disk_space_error.is_none() && self.disk_space_rx.is_none() { self.refresh_disk_space(); }
-                        ui.heading("Настройки хранилища");
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.label("КАТАЛОГ ДАННЫХ");
                             ui.monospace(&self.data_dir);
