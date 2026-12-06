@@ -1261,7 +1261,7 @@ impl eframe::App for SnapshotApp{
                                 }
                             });
                             let pair = self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
-                            let valid = pair.map(|(a,b)| a != b).unwrap_or(false) && sources.len() > 1;
+                            let valid = pair.map(|(a,b)| a != b).unwrap_or(false) && self.sources.len() > 1;
                             if ui.add_enabled(valid && !busy, egui::Button::new("Найти совпадения")).clicked() {
                                 let Some((left,right)) = pair.filter(|(left,right)| left != right) else {
                                     self.status = "Выберите два разных источника".into();
@@ -1338,7 +1338,7 @@ impl eframe::App for SnapshotApp{
                                 egui::ScrollArea::vertical().max_height(220.0).show_rows(
                                     ui,
                                     30.0,
-                                    sources.len(),
+                                    source_options.len(),
                                     |ui, rows| {
                                         for index in rows {
                                             let (source_id, source_name, record_count, source_status) = &source_options[index];
@@ -1579,7 +1579,7 @@ impl eframe::App for SnapshotApp{
                         });
                         ui.add_space(10.0);
                         ui.heading("Доступные наборы");
-                        ui.label(egui::RichText::new(format!("{} источников · выберите минимум два набора для сопоставления", sources.len())).small().color(egui::Color32::from_gray(145)));
+                        ui.label(egui::RichText::new(format!("{} источников · выберите минимум два набора для сопоставления", self.sources.len())).small().color(egui::Color32::from_gray(145)));
                         egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
                             egui::Grid::new("multi_source_inventory")
                                 .striped(true)
@@ -1591,7 +1591,7 @@ impl eframe::App for SnapshotApp{
                                     ui.label(egui::RichText::new("СТАТУС").small().strong().color(egui::Color32::from_gray(145)));
                                     ui.label(egui::RichText::new("ID").small().strong().color(egui::Color32::from_gray(145)));
                                     ui.end_row();
-                                    for source in sources {
+                                    for source in &self.sources {
                                         ui.label(egui::RichText::new(&source.name).strong());
                                         ui.label(egui::RichText::new(source.record_count.to_string()).monospace());
                                         ui.label(egui::RichText::new(source_status_label(&source.status))
