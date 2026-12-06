@@ -106,3 +106,12 @@
 - Increased the default desktop viewport and refined dark-theme selection styling.
 
 Verification note: these source changes have not yet been compiled or runtime-tested on Windows. See AUDIT_STATUS.md for the current release gate.
+
+
+## 2.0.0 — Release pipeline consolidation (2026-12-06)
+
+- CI now runs once per pull-request update (or manual dispatch); the duplicate branch-push run is removed.
+- CI no longer regenerates or pushes Cargo.lock. The tracked lockfile is validated by locked Cargo commands.
+- The Windows pipeline now assembles the same complete release set as the local packager: EXE, portable ZIP, source ZIP, offline dependency ZIP, test report and SHA-256 manifest.
+- The report explicitly distinguishes automated verification from target-laptop GUI/runtime checks.
+- Artifact retention increased to 30 days.

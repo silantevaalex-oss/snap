@@ -1,6 +1,6 @@
 # Snapshot 2.0 — implementation and release audit
 
-Audit date: 2026-12-04  
+Audit date: 2026-12-06  
 Working branch: `snapshot-2.0-hardening`  
 Release status: **DEVELOPMENT BUILD / LATEST REVISION AWAITING CI / NOT PRODUCTION-READY**
 
@@ -52,7 +52,7 @@ This file is the single current status record. A GitHub commit or static source 
 - BLF and BIN remain unsupported until their real record formats are verified. Blockchair files are not assigned balance semantics.
 
 ### Build and delivery
-- Cargo.lock is generated and committed by Windows CI on branch pushes; locked test/build commands are used afterward.
+- Cargo.lock is tracked in the repository. CI validates it with locked commands and never mutates or pushes repository contents.
 - Vendor/offline bundle is generated in Windows CI and uploaded as a short-lived artifact; prepare_offline.bat also creates dist/snapshot-offline-deps.zip locally after validating offline metadata, tests and release build.
 - Reproducible benchmarks cover TXT/CSV/JSONL and unique HEX import, exact-match count/pagination, and import system load with sampled process peak RSS/CPU. CI runs 10,000-row smoke scenarios; target-laptop performance measurements remain outstanding.
 - The current UI redesign and recent source changes must pass Windows CI and still require app runtime smoke tests. CI run 47350058246 passed formatting, whitespace, test compilation, all tests and strict Clippy, but its release build was cancelled when newer commits were pushed. The subsequent warmup implementation and tests require a fresh full CI run.
@@ -62,7 +62,7 @@ This file is the single current status record. A GitHub commit or static source 
 
 - Reviewed the committed Rust source, importer, database, diagnostics, matching and build/package scripts.
 - Performed source-level consistency checks while editing the UI and asynchronous operation flow.
-- Windows CI has generated Cargo.lock. The latest warmup changes have not yet completed a full CI run; do not infer success until formatting, compilation, unit tests, Clippy, release build and benchmark smoke tests all complete.
+- Cargo.lock is tracked in the repository. The current head's Windows CI verification is in progress; do not infer success until packaging and artifact upload complete.
 - No claim is made that the current source compiles, passes tests, launches correctly, survives minimize/restore, or meets performance targets.
 
 ## Release gate
@@ -105,3 +105,13 @@ Do not label this build production-ready until all incomplete blocking requireme
 - Refined overview metrics into higher-contrast cards.
 - Added a visible operation-in-progress banner at the top of the matching workspace so a busy screen explains why controls are temporarily disabled.
 - This is a source change only; Windows CI and runtime visual review are still required. The exact final appearance must be checked on the target Windows laptop before release.
+
+
+## Release pipeline consolidation (2026-12-06)
+
+- Removed the duplicate `push` + `pull_request` workflow execution. Pull-request updates are the normal CI trigger; manual dispatch remains available.
+- Removed the workflow's self-mutating Cargo.lock generation/commit/push step. Cargo.lock is tracked and all verification/build commands use `--locked`.
+- CI now calls the same release packager used by the local Windows build after tests, strict Clippy, release compilation, matching self-test, benchmark smoke tests and dependency vendoring.
+- The release artifact is a complete package: `snapshot.exe`, portable ZIP, source ZIP, offline dependency ZIP, test report and SHA-256 manifest. Retention is 30 days.
+- The CI report explicitly marks graphical runtime checks on the target laptop as not performed. Passing CI is not a substitute for launching the GUI and testing real user data on Windows.
+- Release remains **DEVELOPMENT BUILD / NOT PRODUCTION-READY** until the release gate above is completed, including target-laptop import/export, cancellation/restart and performance checks.

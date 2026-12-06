@@ -3,21 +3,19 @@ name: Snapshot Windows CI
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [snapshot-2.0-hardening]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: snapshot-ci-${{ github.ref }}
+  group: snapshot-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -27,27 +25,11 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Generate Cargo.lock
-        shell: pwsh
-        run: |
-          cargo generate-lockfile
-          if (-not (Test-Path Cargo.lock)) { throw 'Cargo.lock was not generated' }
-          if ('${{ github.event_name }}' -ne 'pull_request') {
-            git add Cargo.lock
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git diff --cached --quiet
-            if ($LASTEXITCODE -ne 0) {
-              git commit -m 'Lock reproducible Rust dependencies'
-              git push origin HEAD:${{ github.ref_name }}
-            }
-          }
-
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Format Rust workspace
-        run: cargo fmt --all
+      - name: Verify formatting
+        run: cargo fmt --all -- --check
 
       - name: Check patch whitespace
         run: git diff --check
@@ -68,7 +50,6 @@ jobs:
         run: target/release/snapshot.exe --test-matching
 
       - name: Benchmark smoke tests
-        if: success()
         shell: pwsh
         env:
           SNAPSHOT_BENCH_ROWS: 10000
@@ -82,39 +63,56 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build offline dependency kit
-        if: success()
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path .cargo, dist/offline | Out-Null
+          New-Item -ItemType Directory -Force -Path .cargo, dist | Out-Null
           cmd /c "cargo vendor --locked vendor > .cargo\config.toml"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path vendor)) { throw 'Cargo vendor directory was not created' }
-          Compress-Archive -Path Cargo.lock,vendor,.cargo\config.toml -DestinationPath dist/offline/snapshot-offline-deps.zip -CompressionLevel Optimal
-          if (-not (Test-Path dist/offline/snapshot-offline-deps.zip)) { throw 'Offline dependency ZIP was not created' }
 
-      - name: Package CI executable
-        if: success()
+      - name: Assemble complete release package
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist/ci | Out-Null
-          Copy-Item target/release/snapshot.exe dist/ci/snapshot.exe
-          Get-FileHash dist/ci/snapshot.exe -Algorithm SHA256 |
-            Format-List | Out-File dist/ci/SHA256SUMS.txt -Encoding utf8
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/snapshot.exe dist/snapshot.exe.next -Force
+          @(
+            'Snapshot 2.0 — Windows x64 CI verification report'
+            "Commit: $env:GITHUB_SHA"
+            'Formatting: PASS'
+            'Tests: PASS'
+            'Clippy (-D warnings): PASS'
+            'Release build: PASS'
+            'Matching self-test: PASS'
+            'Import, matching and system-load benchmark smoke tests: PASS'
+            'Offline dependency vendor: PASS'
+            'Runtime UI smoke tests on the target laptop: NOT PERFORMED'
+          ) | Set-Content -LiteralPath dist/TEST_REPORT.txt -Encoding UTF8
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1 -Root $PWD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $required = @(
+            'dist/snapshot.exe',
+            'dist/snapshot-portable.zip',
+            'dist/snapshot-source.zip',
+            'dist/snapshot-offline-dependencies.zip',
+            'dist/SHA256SUMS.txt',
+            'dist/TEST_REPORT.txt'
+          )
+          foreach ($file in $required) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+              throw "Release package is missing: $file"
+            }
+          }
 
-      - name: Upload offline dependency kit
-        if: success()
+      - name: Upload complete Windows x64 release package
         uses: actions/upload-artifact@v4
         with:
-          name: snapshot-offline-dependencies
-          path: dist/offline/snapshot-offline-deps.zip
+          name: snapshot-windows-x64-release
+          path: |
+            dist/snapshot.exe
+            dist/snapshot-portable.zip
+            dist/snapshot-source.zip
+            dist/snapshot-offline-dependencies.zip
+            dist/SHA256SUMS.txt
+            dist/TEST_REPORT.txt
           if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload verified build
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: snapshot-windows-x64-ci
-          path: dist/ci/*
-          if-no-files-found: error
-          retention-days: 14
+          retention-days: 30

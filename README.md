@@ -1,25 +1,28 @@
 # Snapshot 2.0
 
 Snapshot is a Windows x64 desktop application for streaming import, local indexing,
-and exact comparison of user-provided datasets. It does not generate, guess, or
-brute-force private keys and does not require Bitcoin Core.
+and exact comparison of user-provided address datasets. It is not a wallet, does not
+generate or brute-force private keys, and does not require Bitcoin Core.
 
-## Current implementation
+## What is implemented
 
-- Rust desktop application using eframe/egui.
-- SQLite database stored in a user-selected data directory (default: `D:\\SnapshotData`).
-- Streaming CSV/TSV, JSONL, TXT and HEX import; unverified BIN/BLF formats are rejected.
-- GZIP decompression as a stream, detected by gzip magic bytes.
-- Batched SQLite writes, WAL, prepared statements and bounded import batches.
-- Import counters, duplicate counts and bounded error messages stored in SQLite.
-- Exact indexed matching between imported sources.
-- Streaming CSV, JSONL and TXT exports of unique exact matches.
-- Tests for normalization, exact matching, duplicate handling, and exclusion of metadata/WIF
-  fields from JSONL and CSV address indexes.
+- Rust desktop application using eframe/egui 0.38.
+- SQLite database and working data stored in a user-selected directory; default:
+  `D:\\SnapshotData`.
+- Streaming CSV, TSV, JSONL, TXT and HEX import; GZIP is decompressed as a stream.
+- Bounded parser-to-writer queue, batched SQLite transactions and source-scoped deduplication.
+- SHA-256 source fingerprinting to prevent importing identical content under another path.
+- Address validation and conservative normalization using the Bitcoin library.
+- Pairwise exact matching, multi-source matching, provenance, paginated results and all-pairs counts.
+- Background workers for import, diagnostics, matching, exports and database operations.
+- Import cancellation, persisted operation journal, import-error journal and idempotent replay.
+- CSV, JSONL and TXT exports with source/record provenance; export files are created without overwriting existing files.
+- Settings for batch size, queue depth, parser buffer target, cooperative CPU throttle and disk reserve.
+- Deterministic matching self-test: `snapshot.exe --test-matching`.
 
 ## Address-field safety
 
-Only the following fields are indexed from JSONL and header-based CSV/TSV:
+Only these JSONL/CSV/TSV fields are indexed as addresses:
 
 - `address`
 - `legacy`
@@ -27,98 +30,70 @@ Only the following fields are indexed from JSONL and header-based CSV/TSV:
 - `nested_segwit`
 - `native_segwit`
 
-The following fields are never treated as addresses: `local_id`, `value`,
-`priv_hex`, `wif_compressed`, `wif_uncompressed`, and `wif`.
-They are metadata or private-key material and are excluded from the searchable index.
+Fields such as `local_id`, `value`, `priv_hex`, `wif_compressed`,
+`wif_uncompressed` and `wif` are never indexed as addresses. Private-key and WIF
+fields are not included in matching results or exports.
 
-TXT imports standard Bitcoin addresses (Legacy/Base58Check, SegWit and Taproot) only when their checksums and encodings validate. HEX imports exactly 40 hexadecimal characters per line as opaque
-20-byte values, namespaced separately from Bitcoin addresses. BIN is deliberately
-rejected until its actual record structure is verified. Opaque 20-byte records are not
-assumed to be HASH160 or valid Bitcoin addresses. Arbitrary text and invalid address checksums
-are rejected.
+TXT accepts checksum-valid standard Bitcoin addresses. HEX accepts exactly 40 hexadecimal
+characters per line as opaque 20-byte values, kept in a separate namespace; they are not
+assumed to be HASH160. Unknown BIN and BLF formats are deliberately rejected. Blockchair
+numeric `value` fields are not interpreted as balances because their units are not assumed.
 
-CSV/TSV imports only the address fields listed above. A file with no supported address
-column is rejected instead of silently indexing arbitrary columns. The `value` column
-is not an address column; source-specific numeric balances are not assigned assumed
-units.
+## Import and recovery behavior
 
-## Accuracy model
+- Format inspection samples up to 8 MiB and is evidence, not full-file certification.
+- Import is explicitly confirmed after inspection; unknown or unsupported formats are rejected.
+- Committed SQLite batches survive cancellation and process interruption.
+- Retry replays the source from byte zero and deduplicates already committed records. GZIP is replayed rather than seeking to an unsafe compressed offset.
+- The configured free-space reserve is checked before each write batch.
+- Source fingerprints and normalized paths prevent accidental duplicate registration.
 
-Matching is exact after validation and conservative normalization. Base58Check and
-SegWit addresses are parsed with checksum validation and normalized by the Bitcoin parser; Base58 address text remains case-sensitive.
-Opaque 20-byte hex values are lowercased and stored with a separate `opaque20:` namespace,
-so they cannot collide with address strings. No fuzzy matching is performed.
+## Resource controls and known limits
+
+The parser and SQLite writer are separate stages connected by a bounded queue. The
+settings are cooperative controls, not operating-system hard limits: the RAM value is
+an estimated batch/queue budget, and the CPU value throttles parsing periodically.
+There is no OS-enforced CPU quota or hard process-memory cap.
+
+Matching and export run in background workers. Pairwise result pages are paginated;
+multi-source results retain source provenance. The current result filters cover address
+substring and imported address field. `local_id` is not retained as a separate searchable
+metadata column. Pairwise exports contain the full exact-match set, not only the visible
+filtered page. Match/export cancellation and detailed progress reporting remain limited.
 
 ## Build on Windows 10/11 x64
 
-Install the stable Rust MSVC toolchain and Visual Studio Build Tools workload
-**Desktop development with C++**, then run `BUILD.bat`. It creates Cargo.lock if absent,
-checks formatting, runs release tests, builds the executable, and stages release archives.
-The executable is `dist\\snapshot.exe` after a successful build. No Windows build or
-test result is claimed until the script has actually completed on Windows.
+Requirements:
 
-## Terminal matching self-test
+- Rust stable MSVC toolchain for `x86_64-pc-windows-msvc`;
+- Visual Studio Build Tools with **Desktop development with C++** and a Windows SDK;
+- Windows x64.
 
-After building, run the deterministic matching test without opening the desktop window:
+Run `BUILD.bat`. It validates the toolchain and lockfile, formats/checks Rust sources,
+runs release tests, builds the executable, assembles portable/source archives and writes
+SHA-256 checksums. The output is placed in `dist\\`. The last known-good executable is
+preserved until a new package has been assembled and verified.
 
-```powershell
-.\dist\snapshot.exe --test-matching
-```
+A prepared offline dependency bundle contains `Cargo.lock`, `vendor\\` and
+`.cargo\\config.toml`. A clean Windows PC still needs the Rust/MSVC build prerequisites
+to compile the source. The portable ZIP is intended to run the already-built executable;
+it does not contain a Rust compiler or Visual Studio.
 
-Or run `TEST_MATCHING.bat` from the project folder. The test creates a temporary SQLite database, checks pairwise exact matches, multi-source matches, source provenance and source-order invariance, then prints `MATCHING SELF-TEST: PASS` or `FAIL`. Exit code is 0 on success and 1 on failure. It does not read or modify the user's production database.
+## Data location
 
-## First launch
+Choose a data folder on D: (recommended `D:\\SnapshotData`). The app's default source
+discovery path is `D:\\baza`; discovered files are never imported automatically.
+The database and working data follow the selected data directory. Keep sufficient free
+space for the database, WAL and temporary files.
 
-Choose a data folder on D: (recommended: `D:\\SnapshotData`). Choose an input file, run the asynchronous format inspection, review its report, and explicitly confirm the import. For comparisons, import each dataset as a separate source, then use
-the Matching page to compare two source IDs.
+## Verification status
 
-## Remaining engineering work
+A successful CI run verifies formatting, Rust tests, strict Clippy, release compilation,
+the deterministic matching self-test, benchmark smoke scenarios and packaging. It does
+not prove the graphical app has been launched on your particular laptop or that its
+large-file throughput meets a target. Before treating a build as a production release,
+perform the Windows runtime, import/export, cancellation/restart and target-drive
+performance checks listed in `AUDIT_STATUS.md`.
 
-The current source is an in-progress implementation, not a production-verified release. The Import page discovers only the five approved filenames in `D:\\baza`, verifies the GZIP signature and never imports automatically. Before every import, the inspector samples up to 8 MiB, reports candidate format, extension-selected CSV/TSV delimiter, headers and valid-address/opaque20/error counts. The sample is evidence, not full-file certification. TXT accepts checksum-valid standard Bitcoin addresses including SegWit and Taproot; HEX lines are namespaced as opaque20; BIN and BLF remain blocked. Blockchair TSV is accepted only when an approved address header and valid address samples are present; numeric balances are not interpreted. GZIP header probing preserves the full stream. Unknown extensions and delimited files without approved address columns are rejected. Fatal errors and user cancellation preserve already committed batches and mark the source failed or paused; retrying the same unchanged file replays from byte zero and deduplicates committed rows. Progress snapshots are shown in Monitoring, matching previews up to 100 values, and results export as CSV/JSONL/TXT.
-
-Imports retain committed batches and can be replayed from byte zero after interruption; GZIP inputs are replayed rather than seeking to compressed offsets. The Settings page exposes bounded batch size, queue depth, disk reserve and a cooperative parser CPU throttle. The Results page supports substring search, address-field filtering, sorting and 100-row pages; CSV/JSONL exports include source field and record provenance. Reproducible import, matching and system-load benchmarks are available. The Windows CI generates and commits Cargo.lock on branch pushes. prepare_offline.bat generates the vendor tree and .cargo/config.toml, verifies locked offline tests/build, and packages these files with Cargo.lock into dist\snapshot-offline-deps.zip.
-
-Large-file performance must be benchmarked on the target D: drive and laptop before
-making throughput claims.
-
-
-## Full Snapshot 2.0 specification
-
-The complete product, architecture, import-safety, performance, recovery, testing, and offline-release requirements are recorded in [SNAPSHOT_2.0_SPEC.md](SNAPSHOT_2.0_SPEC.md). The current implementation and pending work are tracked separately in [AUDIT_STATUS.md](AUDIT_STATUS.md).
-
-## Diagnostics, matching and exports
-
-The Import page inspects a bounded 8 MiB sample before every import. It reports detected candidate format, GZIP signature, UTF-8 validity, CSV/TSV delimiter and headers, and sample counts for valid addresses, opaque20 values and invalid rows. This is sample-based diagnostics, not a full-file certification; opaque BIN and BLF remain blocked.
-
-Within each source, exact duplicate normalized values are deduplicated by a unique SQLite index. Existing duplicate rows are collapsed during database open and source counters are recalculated. The redesigned desktop workspace provides source selectors and a preview of up to 100 exact matches. Results can be streamed to CSV, JSONL or TXT. Exports refuse to overwrite existing files or registered input datasets; incomplete exports are removed on write errors. The Journal page can display the latest 500 import errors.
-
-## Windows build
-
-Requirements: Windows 10/11 x64, Rust stable MSVC toolchain, and Visual Studio Build Tools with the C++ build tools/Windows SDK. Run `BUILD.bat`: it creates Cargo.lock if absent, checks formatting, runs locked release tests, builds the executable, and creates source/portable archives plus SHA-256 checksums. The terminal stays open and the full log is saved as `dist\\build-log.txt`. On a machine with vendored dependencies and `.cargo/config.toml`, Cargo runs offline.
-
-To prepare dependencies for an offline machine, run `prepare_offline.bat` once on an internet-connected Windows machine with Rust installed. Keep `Cargo.lock`, `vendor/` and `.cargo/config.toml` together. Preparation verifies metadata, runs release tests and builds the release binary in offline mode. Copy the project folder to the offline PC and run `BUILD.bat`. A clean PC still needs the Rust MSVC compiler and Windows SDK; dependency vendoring does not bundle a compiler.
-
-## Live import control and storage location
-
-The Monitoring page receives periodic progress snapshots with physical bytes read, total input bytes, parsed records, inserted rows, duplicates and errors. Import runs on a worker thread. The user can request cancellation; cancellation is cooperative at input-record/chunk boundaries and marks the source as paused while preserving committed batches; the partial source is not marked completed. This preserves committed batches rather than rolling them back. A retry replays the file from byte zero; it is idempotent, but it does not seek directly to the last checkpoint.
-
-The Settings page lets the user choose the data directory. The choice is persisted in `snapshot.settings` beside the executable; `SNAPSHOT_DATA_DIR` overrides it. The default remains `D:\SnapshotData`. Resource settings are stored as `snapshot.resources.json` inside the selected data directory and are applied to the next import. The CPU percentage is a cooperative parser duty target, not an operating-system hard CPU quota.
-
-The importer caps individual TXT/HEX/JSONL lines at 8 MiB without allowing an oversized line to grow memory without bound. A disk-space preflight checks the selected data volume before import; the estimate is conservative for plain files and only a minimum reserve for compressed input, whose expansion ratio cannot be known from its compressed size.
-
-The Windows scripts set a project-local `.cargo-home` by default so downloaded Rust crate caches stay beside the project (for example on D:) rather than filling the Windows system drive. An explicitly preconfigured CARGO_HOME is respected.
-
-
-## Resource limits and benchmarks
-
-Settings provides a bounded importer profile: target memory budget 32–256 MiB, batch rows 1,000–20,000, queue depth 1–4 batches, free-disk reserve 256–8,192 MiB, and cooperative parser throttle 25–100%. The memory target scales the maximum row count using a conservative 512-byte-per-record estimate; it is not an OS-enforced process memory ceiling, since actual record sizes vary. The importer still uses exactly one parser and one SQLite writer; this avoids multiplying memory use on a 16 GiB laptop. The CPU control inserts short pauses every 1,000 parsed records and is an approximate duty control, not a hard Windows process affinity/quota.
-
-Run reproducible benchmarks from the project root using a dedicated folder on the target D: drive:
-
-- set SNAPSHOT_BENCH_DIR=D:\SnapshotBench
-- set SNAPSHOT_BENCH_ROWS=250000
-- cargo bench --locked --bench import_bench
-- cargo bench --locked --bench matching_bench
-- cargo bench --locked --bench system_load_bench
-
-Each benchmark prints one JSON measurement line. The system-load benchmark samples process peak RSS and CPU utilization while importing. Repeat runs on an idle laptop and report hardware, Windows power mode, filesystem and drive type; do not compare runs made with different settings.
+See [SNAPSHOT_2.0_SPEC.md](SNAPSHOT_2.0_SPEC.md) for the full requirements and
+[AUDIT_STATUS.md](AUDIT_STATUS.md) for the implementation and release gate.
