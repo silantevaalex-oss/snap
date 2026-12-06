@@ -1239,21 +1239,21 @@ impl eframe::App for SnapshotApp{
                         ui.add_space(10.0);
                         ui.heading("Точное сопоставление");
                         ui.label("Выберите два источника. Совпадение подтверждается запросом к SQLite.");
-                        let sources = &self.sources;
+                        let sources: Vec<(i64, String, i64, String)> = self.sources.iter().map(|source| (source.id, source.name.clone(), source.record_count, source_status_label(&source.status).to_owned())).collect();
                         ui.add_space(10.0);
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
                                     ui.label("ИСТОЧНИК A");
                                     egui::ComboBox::from_id_salt("source_a").selected_text(source_label(&self.sources, &self.left_id)).show_ui(ui, |ui| {
-                                        for s in sources { ui.selectable_value(&mut self.left_id, s.id.to_string(), format!("{} · #{}", s.name, s.id)); }
+                                        for (id, name, _, _) in &sources { ui.selectable_value(&mut self.left_id, id.to_string(), format!("{} · #{}", name, id)); }
                                     });
                                 });
                                 ui.add_space(12.0);
                                 ui.vertical(|ui| {
                                     ui.label("ИСТОЧНИК B");
                                     egui::ComboBox::from_id_salt("source_b").selected_text(source_label(&self.sources, &self.right_id)).show_ui(ui, |ui| {
-                                        for s in sources { ui.selectable_value(&mut self.right_id, s.id.to_string(), format!("{} · #{}", s.name, s.id)); }
+                                        for (id, name, _, _) in &sources { ui.selectable_value(&mut self.right_id, id.to_string(), format!("{} · #{}", name, id)); }
                                     });
                                 });
                                 if ui.small_button("⇄ Поменять местами A и B").clicked() {
@@ -1295,7 +1295,7 @@ impl eframe::App for SnapshotApp{
                         ui.add_space(14.0);
                         ui.heading("Сопоставление нескольких источников");
                         ui.label(egui::RichText::new("Отметьте от 2 до 200 наборов. Результат содержит уникальные значения, присутствующие минимум в двух источниках.").color(egui::Color32::from_gray(155)));
-                        let selected_records: i64 = sources.iter().filter(|source| self.multi_selected.contains(&source.id)).fold(0_i64, |total, source| total.saturating_add(source.record_count.max(0)));
+                        let selected_records: i64 = sources.iter().filter(|source| self.multi_selected.contains(&source.0)).fold(0_i64, |total, source| total.saturating_add(source.2.max(0)));
                         let selected_pairs = self.multi_selected.len().saturating_mul(self.multi_selected.len().saturating_sub(1)) / 2;
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -1320,7 +1320,7 @@ impl eframe::App for SnapshotApp{
                             ui.add_enabled_ui(!busy, |ui| {
                                 ui.horizontal(|ui| {
                                     if ui.small_button("Выбрать все").clicked() {
-                                        self.multi_selected = sources.iter().take(200).map(|s| s.id).collect();
+                                        self.multi_selected = sources.iter().take(200).map(|s| s.0).collect();
                                         self.multi_count=None;
                                         self.multi_preview.clear();
                                         self.all_pairs_result=None;
@@ -1341,11 +1341,11 @@ impl eframe::App for SnapshotApp{
                                     sources.len(),
                                     |ui, rows| {
                                         for index in rows {
-                                            let source = &sources[index];
-                                            let mut selected = self.multi_selected.contains(&source.id);
-                                            if ui.checkbox(&mut selected, format!("{} · {} записей · {} · #{}",source.name,source.record_count,source_status_label(&source.status),source.id)).changed() {
-                                                if selected && self.multi_selected.len() < 200 { self.multi_selected.push(source.id); }
-                                                if !selected { self.multi_selected.retain(|id| *id != source.id); }
+                                            let (source_id, source_name, record_count, source_status) = &sources[index];
+                                            let mut selected = self.multi_selected.contains(source_id);
+                                            if ui.checkbox(&mut selected, format!("{} · {} записей · {} · #{}",source_name,record_count,source_status,source_id)).changed() {
+                                                if selected && self.multi_selected.len() < 200 { self.multi_selected.push(*source_id); }
+                                                if !selected { self.multi_selected.retain(|id| id != source_id); }
                                                 self.multi_count=None;
                                                 self.multi_preview.clear();
                                                 self.all_pairs_result=None;
