@@ -2,7 +2,7 @@ use eframe::egui;
 use std::{path::PathBuf, sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}}, thread, time::Instant};
 use crossbeam_channel::{bounded,Receiver,TryRecvError};
 
-use crate::{database::{Database, OperationEntry, ImportErrorEntry}, discovery::{discover_known_sources, DiscoveredFile}, importer, matching, diagnostics, model::{ImportStats,SourceInfo,MatchRow,MultiMatchRow}, resources::ResourceSettings};
+use crate::{database::{Database, OperationEntry, ImportErrorEntry}, discovery::{discover_known_sources, DiscoveredFile}, folder_compare::{self, FolderCompareFile, FolderCompareProgress, FolderCompareSummary}, importer, matching, diagnostics, model::{ImportStats,SourceInfo,MatchRow,MultiMatchRow}, resources::ResourceSettings};
 
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Page{Overview,Import,Matching,Results,Monitoring,Journal,Settings}
@@ -29,7 +29,8 @@ fn source_status_color(status: &str) -> egui::Color32 {
     }
 }
 
-type StartupResult = Result<(Database, Vec<DiscoveredFile>), String>;
+type StartupResult = Result<(Database, Vec<FolderCompareFile>, Vec<FolderCompareFile>), String>;
+type FolderCompareResult = Result<(Result<FolderCompareSummary, String>, Database), String>;
 type SourcesResult = Result<Vec<SourceInfo>, String>;
 type DeleteSourceResult = Result<i64, String>;
 type DatabaseSwitchResult = Result<(PathBuf, Database, ResourceSettings, Result<(), String>), String>;
@@ -59,6 +60,12 @@ pub struct SnapshotApp{
     selected_source_id:Option<i64>,
     confirm_delete_source:Option<i64>,
     discovered_files:Vec<DiscoveredFile>,
+    reference_files:Vec<FolderCompareFile>,
+    candidate_files:Vec<FolderCompareFile>,
+    folder_compare_rx:Option<Receiver<FolderCompareResult>>,
+    folder_compare_progress:Arc<Mutex<FolderCompareProgress>>,
+    folder_compare_cancel:Arc<AtomicBool>,
+    folder_compare_summary:Option<FolderCompareSummary>,
     left_id:String,
     right_id:String,
     match_count:Option<u64>,
@@ -128,14 +135,25 @@ impl SnapshotApp{
         resource_settings.clamp();
         let (startup_tx,startup_rx)=bounded(1);
         thread::spawn(move||{
-            let result=Database::open(&db_path)
-                .map(|db|(db,discover_known_sources(std::path::Path::new("D:\\baza")).unwrap_or_default()))
-                .map_err(|error|error.to_string());
+            let result = Database::open(&db_path)
+                .and_then(|db| {
+                    let reference = folder_compare::discover_files(
+                        std::path::Path::new(r"D:\baza"), None,
+                    )?;
+                    let candidates = folder_compare::discover_files(
+                        std::path::Path::new(r"D:\puzzle-lab-v3\dist\results"),
+                        Some(std::path::Path::new(r"D:\puzzle-lab-v3\dist\results\resuits")),
+                    )?;
+                    Ok((db, reference, candidates))
+                })
+                .map_err(|error| error.to_string());
             let _=startup_tx.send(result);
         });
         Self{
             page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),
-            db:None,sources:vec![],source_search:String::new(),source_status_filter:"all".into(),source_sort_desc:true,selected_source_id:None,confirm_delete_source:None,discovered_files:vec![],startup_rx:Some(startup_rx),discovery_rx:None,source_refresh_rx:None,delete_source_rx:None,data_dir_switch_rx:None,
+            db:None,sources:vec![],source_search:String::new(),source_status_filter:"all".into(),source_sort_desc:true,selected_source_id:None,confirm_delete_source:None,discovered_files:vec![],
+            reference_files:vec![],candidate_files:vec![],folder_compare_rx:None,folder_compare_progress:Arc::new(Mutex::new(FolderCompareProgress::default())),folder_compare_cancel:Arc::new(AtomicBool::new(false)),folder_compare_summary:None,
+            startup_rx:Some(startup_rx),discovery_rx:None,source_refresh_rx:None,delete_source_rx:None,data_dir_switch_rx:None,
             left_id:String::new(),right_id:String::new(),match_count:None,
             status:"Запуск: подготовка локальной базы данных…".into(),import_rx:None,diagnostic_rx:None,diagnostic_passed:false,match_rx:None,multi_rx:None,multi_cancel:Arc::new(AtomicBool::new(false)),multi_interrupt:Arc::new(Mutex::new(None)),all_pairs_rx:None,all_pairs_result:None,all_pairs_cancel:Arc::new(AtomicBool::new(false)),all_pairs_progress:Arc::new(Mutex::new((0,0))),self_test_rx:None,self_test_status:"Не запускался".into(),warm_rx:None,warm_cancel:Arc::new(AtomicBool::new(false)),warm_progress:Arc::new(Mutex::new((0,0))),all_pairs_page:0,multi_selected:vec![],multi_count:None,multi_preview:vec![],multi_query:String::new(),multi_page:0,multi_descending:false,result_page_rx:None,export_rx:None,export_cancel:Arc::new(AtomicBool::new(false)),export_progress:Arc::new(Mutex::new((0,0))),
             import_stats:Arc::new(Mutex::new(ImportStats::default())),
@@ -145,6 +163,48 @@ impl SnapshotApp{
             resource_settings,resource_settings_status:"Параметры по умолчанию".into()
         }
     }
+    fn start_folder_compare(&mut self) {
+        if self.folder_compare_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some()
+            || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.export_rx.is_some()
+            || self.diagnostic_rx.is_some() || self.self_test_rx.is_some() {
+            self.status = "Дождитесь завершения текущей операции".into();
+            return;
+        }
+        let Some(mut db) = self.db.take() else {
+            self.status = "Локальная база ещё не готова".into();
+            return;
+        };
+        let (tx, rx) = bounded(1);
+        self.folder_compare_rx = Some(rx);
+        self.folder_compare_cancel.store(false, Ordering::Relaxed);
+        self.folder_compare_summary = None;
+        if let Ok(mut progress) = self.folder_compare_progress.lock() {
+            *progress = FolderCompareProgress {
+                phase: "Подготовка каталогов".into(),
+                ..Default::default()
+            };
+        }
+        let progress = Arc::clone(&self.folder_compare_progress);
+        let import_progress = Arc::clone(&self.import_stats);
+        let cancel = Arc::clone(&self.folder_compare_cancel);
+        let limits = self.resource_settings.clone();
+        importer::set_resource_limits(
+            limits.batch_rows, limits.queue_batches, limits.memory_limit_mib,
+            limits.disk_reserve_mib, limits.cpu_percent,
+        );
+        self.status = "Автоматическое сопоставление двух папок запущено".into();
+        let reference_dir = PathBuf::from(r"D:\baza");
+        let candidate_dir = PathBuf::from(r"D:\puzzle-lab-v3\dist\results");
+        let output_dir = PathBuf::from(r"D:\puzzle-lab-v3\dist\results\resuits");
+        thread::spawn(move || {
+            let result = folder_compare::run_folder_compare(
+                &mut db, &reference_dir, &candidate_dir, &output_dir,
+                progress, import_progress, cancel,
+            ).map_err(|error| format!("{error:#}"));
+            let _ = tx.send(Ok((result, db)));
+        });
+    }
+
     fn refresh_discovery(&mut self){
         if self.discovery_rx.is_some() { return; }
         let (tx, rx) = bounded(1);
@@ -474,9 +534,11 @@ impl eframe::App for SnapshotApp{
         let ctx = ui.ctx().clone();
         let startup_poll=self.startup_rx.as_ref().map(|rx|rx.try_recv());
         match startup_poll {
-            Some(Ok(Ok((db,files))))=>{
+            Some(Ok(Ok((db,reference_files,candidate_files))))=>{
                 self.db=Some(db);
-                self.discovered_files=files;
+                self.reference_files=reference_files;
+                self.candidate_files=candidate_files;
+                self.discovered_files.clear();
                 self.startup_rx=None;
                 self.refresh_sources();
                 self.status="Snapshot готов к работе".into();
@@ -779,6 +841,35 @@ impl eframe::App for SnapshotApp{
             Some(Err(TryRecvError::Empty))=>ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             None=>{}
         }
+        let folder_compare_poll = self.folder_compare_rx.as_ref().map(|rx| rx.try_recv());
+        match folder_compare_poll {
+            Some(Ok(Ok((result, database)))) => {
+                self.db = Some(database);
+                self.folder_compare_rx = None;
+                self.refresh_sources();
+                match result {
+                    Ok(summary) => {
+                        self.status = format!(
+                            "Сопоставление завершено · {} совпадений · файлов: {} · пропущено: {}",
+                            summary.matches, summary.indexed_files, summary.skipped_files
+                        );
+                        self.folder_compare_summary = Some(summary);
+                        self.page = Page::Overview;
+                    }
+                    Err(error) => self.status = format!("Сопоставление не завершено: {error}"),
+                }
+            }
+            Some(Ok(Err(error))) => {
+                self.folder_compare_rx = None;
+                self.recover_database_async(&format!("Ошибка фонового сопоставления: {error}"));
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.folder_compare_rx = None;
+                self.recover_database_async("Поток сопоставления папок завершился аварийно");
+            }
+            Some(Err(TryRecvError::Empty)) => ctx.request_repaint_after(std::time::Duration::from_millis(250)),
+            None => {}
+        }
         let import_poll = self.import_rx.as_ref().map(|rx| rx.try_recv());
         match import_poll {
             Some(Ok(Ok((result, database)))) => {
@@ -816,11 +907,11 @@ impl eframe::App for SnapshotApp{
             }
             None => {}
         }
-        let busy = self.resource_save_rx.is_some() || self.data_dir_switch_rx.is_some() || self.source_refresh_rx.is_some() || self.delete_source_rx.is_some() || self.journal_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some() || self.discovery_rx.is_some();
+        let busy = self.folder_compare_rx.is_some() || self.resource_save_rx.is_some() || self.data_dir_switch_rx.is_some() || self.source_refresh_rx.is_some() || self.delete_source_rx.is_some() || self.journal_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some() || self.discovery_rx.is_some();
         let records: i64 = self.sources.iter().fold(0_i64, |total, source| total.saturating_add(source.record_count.max(0)));
         let ready = self.db.is_some();
         let (page_title, page_subtitle) = match self.page {
-            Page::Overview => ("Обзор системы", "Состояние локального индекса и быстрый доступ к рабочим операциям"),
+            Page::Overview => ("Рабочий стол", "Автоматическое сопоставление двух папок без ручного импорта"),
             Page::Import => ("Импорт данных", "Проверка, регистрация и потоковая загрузка наборов"),
             Page::Matching => ("Сопоставление", "Поиск точных пересечений между источниками"),
             Page::Results => ("Результаты", "Просмотр, фильтрация и экспорт найденных совпадений"),
@@ -873,23 +964,25 @@ impl eframe::App for SnapshotApp{
             ui.add_space(18.0);
             ui.label(egui::RichText::new("РАБОЧИЕ РАЗДЕЛЫ").small().strong().color(egui::Color32::from_rgb(112, 145, 182)));
             ui.add_space(9.0);
-            let nav_groups: [NavGroup; 3] = [
-                ("АНАЛИТИКА", &[(Page::Overview, "⌂", "Обзор"), (Page::Matching, "⇄", "Сопоставление"), (Page::Results, "▤", "Результаты")]),
-                ("ДАННЫЕ", &[(Page::Import, "＋", "Импорт данных"), (Page::Monitoring, "◷", "Мониторинг")]),
+            ui.painter().rect_filled(ui.max_rect(), egui::CornerRadius::ZERO, egui::Color32::from_rgb(10, 17, 28));
+            ui.visuals_mut().widgets.inactive.fg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(226, 235, 246));
+            ui.visuals_mut().widgets.hovered.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+            let nav_groups: [NavGroup; 2] = [
+                ("РАБОТА", &[(Page::Overview, "⌂", "Сопоставление папок"), (Page::Results, "▤", "Результаты"), (Page::Monitoring, "◷", "Мониторинг")]),
                 ("СИСТЕМА", &[(Page::Journal, "≡", "Журнал операций"), (Page::Settings, "⚙", "Настройки")]),
             ];
             for (group, items) in nav_groups {
                 ui.add_space(8.0);
-                ui.label(egui::RichText::new(group).small().strong().color(egui::Color32::from_rgb(100, 125, 154)));
+                ui.label(egui::RichText::new(group).small().strong().color(egui::Color32::from_rgb(151, 174, 202)));
                 ui.add_space(4.0);
                 for (page, glyph, label) in items {
                     let active = self.page == *page;
-                    let fill = if active { egui::Color32::from_rgb(35, 76, 119) } else { egui::Color32::TRANSPARENT };
-                    let stroke = if active { egui::Stroke::new(1.0, egui::Color32::from_rgb(67, 127, 184)) } else { egui::Stroke::NONE };
+                    let fill = if active { egui::Color32::from_rgb(31, 94, 151) } else { egui::Color32::from_rgb(24, 38, 55) };
+                    let stroke = if active { egui::Stroke::new(1.0, egui::Color32::from_rgb(94, 164, 224)) } else { egui::Stroke::NONE };
                     let button = egui::Button::new(
                         egui::RichText::new(format!(" {glyph}    {label}"))
                             .size(14.0)
-                            .color(if active { egui::Color32::from_rgb(240, 247, 255) } else { egui::Color32::from_rgb(178, 193, 211) })
+                            .color(if active { egui::Color32::from_rgb(240, 247, 255) } else { egui::Color32::from_rgb(226, 235, 246) })
                             .strong()
                     ).fill(fill).stroke(stroke).corner_radius(egui::CornerRadius::same(7))
                         .min_size(egui::vec2(ui.available_width(), 42.0));
@@ -930,192 +1023,122 @@ impl eframe::App for SnapshotApp{
                 }
                 match self.page {
                     Page::Overview => {
-                        ui.label(egui::RichText::new("Состояние локального хранилища и быстрый доступ к основным операциям.").color(egui::Color32::from_rgb(145, 164, 187)));
-                        ui.add_space(12.0);
-                        ui.columns(4, |cols| {
-                            let metrics = [
-                                ("ИСТОЧНИКИ", self.sources.len().to_string()),
-                                ("ЗАПИСИ В ИНДЕКСЕ", records.to_string()),
-                                ("ГОТОВЫЕ НАБОРЫ", self.sources.iter().filter(|source| source.status == "completed").count().to_string()),
-                                ("СОВПАДЕНИЯ", self.match_count.map(|n| n.to_string()).unwrap_or_else(|| "—".into()))
-                            ];
-                            for (i, col) in cols.iter_mut().enumerate() {
+                        ui.heading(egui::RichText::new("Сопоставление двух каталогов").size(25.0).strong().color(egui::Color32::from_rgb(240, 246, 253)));
+                        ui.label(egui::RichText::new("Файлы обнаруживаются автоматически. Ручной выбор и отдельная проверка не требуются.").color(egui::Color32::from_rgb(178, 195, 216)));
+                        ui.add_space(16.0);
+                        ui.columns(2, |columns| {
+                            for (index, (title, path, count)) in [
+                                ("ЭТАЛОННЫЕ ДАННЫЕ", r"D:\baza", self.reference_files.len()),
+                                ("ФАЙЛЫ ДЛЯ ПРОВЕРКИ", r"D:\puzzle-lab-v3\dist\results", self.candidate_files.len()),
+                            ].into_iter().enumerate() {
                                 egui::Frame::new()
-                                    .fill(egui::Color32::from_rgb(23, 35, 51))
-                                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(45, 64, 87)))
-                                    .corner_radius(egui::CornerRadius::same(9))
-                                    .inner_margin(egui::Margin::symmetric(14, 12))
-                                    .show(col, |ui| {
-                                        ui.set_min_height(82.0);
-                                        ui.label(egui::RichText::new(metrics[i].0).small().strong().color(egui::Color32::from_rgb(139, 160, 184)));
-                                        ui.add_space(3.0);
-                                        ui.heading(egui::RichText::new(&metrics[i].1).size(26.0).strong().color(egui::Color32::from_rgb(235, 243, 252)));
+                                    .fill(egui::Color32::from_rgb(22, 38, 56))
+                                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(64, 91, 122)))
+                                    .corner_radius(egui::CornerRadius::same(10))
+                                    .inner_margin(egui::Margin::symmetric(16, 14))
+                                    .show(&mut columns[index], |ui| {
+                                        ui.label(egui::RichText::new(title).small().strong().color(egui::Color32::from_rgb(139, 184, 229)));
+                                        ui.add_space(6.0);
+                                        ui.label(egui::RichText::new(path).monospace().size(14.0).color(egui::Color32::from_rgb(238, 244, 251)));
+                                        ui.add_space(8.0);
+                                        ui.heading(egui::RichText::new(format!("{count} файлов")).size(24.0).color(egui::Color32::from_rgb(239, 246, 254)));
                                     });
                             }
-                        });
-                        ui.add_space(10.0);
-                        let ready_sources = self.sources.iter().filter(|source| source.status == "completed").count();
-                        let importing_sources = self.sources.iter().filter(|source| source.status == "running").count();
-                        let paused_sources = self.sources.iter().filter(|source| source.status == "paused").count();
-                        let failed_sources = self.sources.iter().filter(|source| source.status == "failed").count();
-                        let pending_sources = self.sources.iter().filter(|source| source.status == "pending").count();
-                        ui.label(egui::RichText::new("СОСТОЯНИЕ ИСТОЧНИКОВ").small().strong().color(egui::Color32::from_rgb(139, 160, 184)));
-                        ui.horizontal_wrapped(|ui| {
-                            for (label, count, color) in [
-                                ("Готовы", ready_sources, egui::Color32::from_rgb(104, 198, 146)),
-                                ("Импортируются", importing_sources, egui::Color32::from_rgb(112, 174, 231)),
-                                ("Приостановлены", paused_sources, egui::Color32::from_rgb(235, 181, 91)),
-                                ("Ожидают", pending_sources, egui::Color32::from_gray(155)),
-                                ("С ошибкой", failed_sources, egui::Color32::from_rgb(225, 119, 119)),
-                            ] {
-                                egui::Frame::new()
-                                    .fill(egui::Color32::from_rgb(26, 37, 52))
-                                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(48, 64, 84)))
-                                    .corner_radius(egui::CornerRadius::same(7))
-                                    .inner_margin(egui::Margin::symmetric(10, 6))
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.label(egui::RichText::new(count.to_string()).strong().color(color));
-                                            ui.label(egui::RichText::new(label).small().color(egui::Color32::from_rgb(190, 202, 217)));
-                                        });
-                                    });
-                            }
-                        });
-                        ui.add_space(10.0);
-                        ui.horizontal(|ui| {
-                            if ui.button("＋ Добавить данные").clicked() { self.page = Page::Import; }
-                            if ui.button("⇄ Сопоставить").clicked() { self.page = Page::Matching; }
-                            if ui.button("↓ Результаты").clicked() { self.page = Page::Results; }
                         });
                         ui.add_space(14.0);
-                        ui.heading("Источники");
-                        egui::Frame::group(ui.style()).show(ui, |ui| {
-                            if self.sources.is_empty() {
-                                ui.vertical_centered(|ui| {
-                                    ui.add_space(12.0);
-                                    ui.label(egui::RichText::new("Здесь пока пусто").strong());
-                                    ui.label("Добавьте первый файл, чтобы создать источник данных.");
-                                    if ui.button("Выбрать файл").clicked() { self.page = Page::Import; }
-                                    ui.add_space(12.0);
-                                });
-                            } else {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.add(egui::TextEdit::singleline(&mut self.source_search)
-                                        .hint_text("Поиск по названию или пути…")
-                                        .desired_width(240.0));
-                                    egui::ComboBox::from_id_salt("source_status_filter")
-                                        .selected_text(match self.source_status_filter.as_str() {
-                                            "completed" => "Готовые",
-                                            "running" => "Импортируются",
-                                            "paused" => "Приостановлены",
-                                            "failed" => "С ошибкой",
-                                            "pending" => "Ожидают",
-                                            _ => "Все статусы",
-                                        })
-                                        .show_ui(ui, |ui| {
-                                            ui.selectable_value(&mut self.source_status_filter, "all".into(), "Все статусы");
-                                            ui.selectable_value(&mut self.source_status_filter, "completed".into(), "Готовые");
-                                            ui.selectable_value(&mut self.source_status_filter, "running".into(), "Импортируются");
-                                            ui.selectable_value(&mut self.source_status_filter, "paused".into(), "Приостановлены");
-                                            ui.selectable_value(&mut self.source_status_filter, "failed".into(), "С ошибкой");
-                                            ui.selectable_value(&mut self.source_status_filter, "pending".into(), "Ожидают");
-                                        });
-                                    if ui.button(if self.source_sort_desc { "Сначала новые ↓" } else { "Сначала старые ↑" }).clicked() {
-                                        self.source_sort_desc = !self.source_sort_desc;
+                        egui::Frame::new()
+                            .fill(egui::Color32::from_rgb(17, 29, 43))
+                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(52, 75, 101)))
+                            .corner_radius(egui::CornerRadius::same(10))
+                            .inner_margin(egui::Margin::symmetric(16, 14))
+                            .show(ui, |ui| {
+                                ui.label(egui::RichText::new("КАК РАБОТАЕТ").small().strong().color(egui::Color32::from_rgb(145, 174, 207)));
+                                ui.add_space(5.0);
+                                ui.label("1. Snapshot находит все CSV, TSV, JSONL, TXT и HEX файлы, включая GZIP, в обеих папках.");
+                                ui.label("2. Неизменившиеся файлы берутся из готового индекса. Новые и изменённые индексируются автоматически в фоне.");
+                                ui.label("3. Выполняется точное сопоставление каждого эталонного файла со всеми файлами результатов.");
+                                ui.label(egui::RichText::new(r"4. Один общий CSV сохраняется в D:\puzzle-lab-v3\dist\results\resuits.").strong().color(egui::Color32::from_rgb(125, 215, 171)));
+                            });
+                        ui.add_space(14.0);
+                        let button = egui::Button::new(
+                            egui::RichText::new(if self.folder_compare_rx.is_some() { "СОПОСТАВЛЕНИЕ ВЫПОЛНЯЕТСЯ…" } else { "⇄  СОПОСТАВИТЬ ВСЁ" })
+                                .size(18.0).strong().color(egui::Color32::WHITE)
+                        )
+                        .fill(egui::Color32::from_rgb(35, 111, 174))
+                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(93, 171, 230)))
+                        .corner_radius(egui::CornerRadius::same(9))
+                        .min_size(egui::vec2(ui.available_width(), 58.0));
+                        if ui.add_enabled(!busy && ready, button).clicked() {
+                            self.start_folder_compare();
+                        }
+                        if self.folder_compare_rx.is_some() {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                let progress = self.folder_compare_progress.lock().map(|value| value.clone()).unwrap_or_default();
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new(&progress.phase).strong().color(egui::Color32::from_rgb(239, 194, 111)));
+                                    ui.label(egui::RichText::new(format!("Файлы: {} / {}", progress.files_done, progress.files_total)).small().color(egui::Color32::from_rgb(194, 207, 223)));
+                                    if !progress.current_file.is_empty() {
+                                        ui.label(egui::RichText::new(&progress.current_file).small().monospace().color(egui::Color32::from_rgb(155, 181, 210)));
                                     }
-                                    if ui.small_button("Сбросить").clicked() {
-                                        self.source_search.clear();
-                                        self.source_status_filter = "all".into();
-                                        self.source_sort_desc = true;
-                                    }
-                                });
-                                let needle = self.source_search.trim().to_lowercase();
-                                let mut sources = self.sources.iter()
-                                    .filter(|source| self.source_status_filter == "all" || source.status == self.source_status_filter)
-                                    .filter(|source| needle.is_empty()
-                                        || source.name.to_lowercase().contains(&needle)
-                                        || source.path.to_lowercase().contains(&needle))
-                                    .collect::<Vec<_>>();
-                                sources.sort_by_key(|source| source.id);
-                                if self.source_sort_desc { sources.reverse(); }
-                                ui.label(egui::RichText::new(format!("Показано {} из {} источников", sources.len(), self.sources.len()))
-                                    .small().color(egui::Color32::from_gray(145)));
-                                if sources.is_empty() {
-                                    ui.label("По заданным условиям источники не найдены.");
-                                }
-                                egui::Grid::new("sources_overview").striped(true).show(ui, |ui| {
-                                    ui.strong("Источник / файл"); ui.strong("Записей"); ui.strong("Статус"); ui.strong("ID"); ui.strong(""); ui.end_row();
-                                    for source in &sources {
-                                        ui.vertical(|ui| {
-                                            ui.label(egui::RichText::new(&source.name).strong());
-                                            ui.add(egui::Label::new(egui::RichText::new(&source.path).small().color(egui::Color32::from_gray(135))).wrap());
-                                        });
-                                        ui.label(egui::RichText::new(source.record_count.to_string()).monospace().strong());
-                                        ui.label(egui::RichText::new(source_status_label(&source.status)).small().strong().color(source_status_color(&source.status)));
-                                        ui.monospace(format!("#{}", source.id));
-                                        if ui.small_button(if self.selected_source_id == Some(source.id) { "Выбрано" } else { "Подробнее" }).clicked() {
-                                            self.selected_source_id = Some(source.id);
-                                            self.confirm_delete_source = None;
+                                    if let Ok(stats) = self.import_stats.lock() {
+                                        if stats.bytes_total > 0 {
+                                            ui.label(egui::RichText::new(format!(
+                                                "{} · {:.1}%",
+                                                stats.message,
+                                                stats.bytes_read as f64 * 100.0 / stats.bytes_total as f64
+                                            )).small().color(egui::Color32::from_rgb(155, 181, 210)));
+                                        } else {
+                                            ui.label(egui::RichText::new(&stats.message).small().color(egui::Color32::from_rgb(155, 181, 210)));
                                         }
-                                        ui.end_row();
                                     }
                                 });
-                                if let Some(selected_id) = self.selected_source_id {
-                                    if let Some(source) = sources.iter().find(|source| source.id == selected_id) {
-                                        ui.add_space(10.0);
-                                        egui::Frame::new()
-                                            .fill(egui::Color32::from_rgb(25, 38, 54))
-                                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(57, 78, 101)))
-                                            .corner_radius(egui::CornerRadius::same(7))
-                                            .inner_margin(egui::Margin::symmetric(12, 10))
-                                            .show(ui, |ui| {
-                                                ui.strong("Карточка источника");
-                                                ui.label(egui::RichText::new(&source.name).strong());
-                                                ui.horizontal_wrapped(|ui| {
-                                                    ui.label(format!("ID: #{}", source.id));
-                                                    ui.label(format!("Записей: {}", source.record_count));
-                                                    ui.label(egui::RichText::new(source_status_label(&source.status)).strong().color(source_status_color(&source.status)));
-                                                });
-                                                ui.label(egui::RichText::new("Путь к исходному файлу").small().color(egui::Color32::from_gray(145)));
-                                                ui.add(egui::Label::new(egui::RichText::new(&source.path).monospace().small()).wrap());
-                                                ui.label(egui::RichText::new(format!("Добавлен: {}", source.created_at)).small().color(egui::Color32::from_gray(145)));
-                                                ui.label(egui::RichText::new("Удаление убирает записи этого источника из индекса Snapshot. Исходный файл на диске не удаляется.").small().color(egui::Color32::from_gray(165)));
-                                                let can_delete = !busy && source.status != "running";
-                                                if self.confirm_delete_source == Some(source.id) {
-                                                    ui.colored_label(egui::Color32::from_rgb(235, 181, 91), "Подтвердите удаление индексированных данных.");
-                                                    ui.horizontal(|ui| {
-                                                        if ui.add_enabled(can_delete, egui::Button::new("Подтвердить удаление")).clicked() {
-                                                            let source_id = source.id;
-                                                            let db_path = PathBuf::from(&self.data_dir).join("snapshot.sqlite");
-                                                            let (tx, rx) = bounded(1);
-                                                            self.delete_source_rx = Some(rx);
-                                                            self.status = format!("Удаление источника #{source_id}: удаляем записи из локального индекса…");
-                                                            thread::spawn(move || {
-                                                                let result = Database::open(&db_path)
-                                                                    .and_then(|mut db| db.delete_source(source_id))
-                                                                    .map(|()| source_id)
-                                                                    .map_err(|error| error.to_string());
-                                                                let _ = tx.send(result);
-                                                            });
-                                                        }
-                                                        if ui.button("Отмена").clicked() { self.confirm_delete_source = None; }
-                                                    });
-                                                } else if ui.add_enabled(can_delete, egui::Button::new("Удалить источник из индекса")).clicked() {
-                                                    self.confirm_delete_source = Some(source.id);
-                                                }
-                                                if source.status == "running" {
-                                                    ui.label(egui::RichText::new("Активный импорт нельзя удалить.").small().color(source_status_color("running")));
-                                                }
-                                            });
-                                    } else {
-                                        self.selected_source_id = None;
-                                        self.confirm_delete_source = None;
+                                if ui.button("Остановить").clicked() {
+                                    self.folder_compare_cancel.store(true, Ordering::Relaxed);
+                                }
+                            });
+                        }
+                        if let Some(summary) = &self.folder_compare_summary {
+                            ui.add_space(12.0);
+                            egui::Frame::new()
+                                .fill(egui::Color32::from_rgb(19, 47, 43))
+                                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(65, 135, 111)))
+                                .corner_radius(egui::CornerRadius::same(9))
+                                .inner_margin(egui::Margin::symmetric(14, 12))
+                                .show(ui, |ui| {
+                                    ui.heading(egui::RichText::new(format!("Найдено совпадений: {}", summary.matches)).size(23.0).strong().color(egui::Color32::from_rgb(139, 230, 187)));
+                                    ui.label(format!("Эталонных файлов: {} · файлов результатов: {} · пропущено: {}", summary.reference_files, summary.candidate_files, summary.skipped_files));
+                                    ui.label(egui::RichText::new(&summary.output_path).monospace().color(egui::Color32::from_rgb(214, 231, 224)));
+                                    if !summary.warnings.is_empty() {
+                                        ui.collapsing(format!("Предупреждения ({})", summary.warnings.len()), |ui| {
+                                            for warning in &summary.warnings {
+                                                ui.label(egui::RichText::new(warning).small().color(egui::Color32::from_rgb(231, 181, 120)));
+                                            }
+                                        });
+                                    }
+                                });
+                        }
+                        ui.add_space(12.0);
+                        ui.collapsing("Состав папок (первые 20 файлов)", |ui| {
+                            ui.columns(2, |columns| {
+                                for (index, (title, files)) in [
+                                    ("D:\baza", &self.reference_files),
+                                    ("dist\results", &self.candidate_files),
+                                ].into_iter().enumerate() {
+                                    columns[index].strong(title);
+                                    for file in files.iter().take(20) {
+                                        columns[index].label(egui::RichText::new(format!(
+                                            "{} · {:.1} MiB",
+                                            file.path.file_name().unwrap_or_default().to_string_lossy(),
+                                            file.size_bytes as f64 / 1024.0 / 1024.0
+                                        )).small().color(egui::Color32::from_rgb(193, 207, 225)));
+                                    }
+                                    if files.len() > 20 {
+                                        columns[index].label(format!("… ещё {} файлов", files.len() - 20));
                                     }
                                 }
-                            }
+                            });
                         });
-                        ui.add_space(12.0);
-                        ui.label(format!("Хранилище: {}", self.data_dir));
                     }
                     Page::Import => {
                         ui.label(egui::RichText::new("Добавьте файл в локальный индекс Snapshot. Исходный файл останется на диске.").color(egui::Color32::from_rgb(190, 204, 221)));
