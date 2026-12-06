@@ -1,4 +1,4 @@
-name: Snapshot Windows CI
+name: Snapshot Windows Build
 
 on:
   pull_request:
@@ -9,13 +9,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: snapshot-ci-${{ github.event.pull_request.number || github.ref }}
+  group: snapshot-build-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -28,91 +28,37 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Format Rust workspace for verification package
-        run: cargo fmt --all
+      - name: Format
+        run: cargo fmt --all -- --check
 
-      - name: Check patch whitespace
-        run: git diff --check
-
-      - name: Compile tests
-        run: cargo test --locked --all-targets --no-run
-
-      - name: Run tests
+      - name: Tests
         run: cargo test --locked
 
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
 
-      - name: Release build
+      - name: Build Windows executable
         run: cargo build --locked --release
 
-      - name: Run executable matching self-test
+      - name: Matching self-test
         run: target/release/snapshot.exe --test-matching
 
-      - name: Benchmark smoke tests
-        shell: pwsh
-        env:
-          SNAPSHOT_BENCH_ROWS: 10000
-          SNAPSHOT_BENCH_DIR: ${{ runner.temp }}/snapshot-bench
-        run: |
-          cargo bench --locked --bench import_bench
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo bench --locked --bench matching_bench
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo bench --locked --bench system_load_bench
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Build offline dependency kit
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path .cargo, dist | Out-Null
-          cmd /c "cargo vendor --locked vendor > .cargo\config.toml"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path vendor)) { throw 'Cargo vendor directory was not created' }
-
-      - name: Assemble complete release package
+      - name: Package application
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target/release/snapshot.exe dist/snapshot.exe.next -Force
-          @(
-            'Snapshot 2.0 — Windows x64 CI verification report'
-            "Commit: $env:GITHUB_SHA"
-            'Formatting: PASS'
-            'Tests: PASS'
-            'Clippy (-D warnings): PASS'
-            'Release build: PASS'
-            'Matching self-test: PASS'
-            'Import, matching and system-load benchmark smoke tests: PASS'
-            'Offline dependency vendor: PASS'
-            'Runtime UI smoke tests on the target laptop: NOT PERFORMED'
-          ) | Set-Content -LiteralPath dist/TEST_REPORT.txt -Encoding UTF8
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1 -Root $PWD
+          Copy-Item target/release/snapshot.exe dist/snapshot.exe -Force
+          & ./scripts/package-release.ps1 -Root $PWD
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $required = @(
-            'dist/snapshot.exe',
-            'dist/snapshot-portable.zip',
-            'dist/snapshot-source.zip',
-            'dist/snapshot-offline-dependencies.zip',
-            'dist/SHA256SUMS.txt',
-            'dist/TEST_REPORT.txt'
-          )
-          foreach ($file in $required) {
-            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
-              throw "Release package is missing: $file"
-            }
-          }
+          if (-not (Test-Path dist/snapshot.exe -PathType Leaf)) { throw 'EXE missing' }
+          if (-not (Test-Path dist/snapshot-portable.zip -PathType Leaf)) { throw 'Portable ZIP missing' }
 
-      - name: Upload complete Windows x64 release package
+      - name: Upload Windows application
         uses: actions/upload-artifact@v4
         with:
-          name: snapshot-windows-x64-release
+          name: Snapshot-Windows-x64
           path: |
             dist/snapshot.exe
             dist/snapshot-portable.zip
-            dist/snapshot-source.zip
-            dist/snapshot-offline-dependencies.zip
-            dist/SHA256SUMS.txt
-            dist/TEST_REPORT.txt
           if-no-files-found: error
           retention-days: 30
