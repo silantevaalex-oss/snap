@@ -5,6 +5,7 @@ use crossbeam_channel::{bounded,Receiver,TryRecvError};
 use crate::{database::{Database, OperationEntry, ImportErrorEntry}, discovery::{discover_known_sources, DiscoveredFile}, folder_compare::{self, FolderCompareFile, FolderCompareProgress, FolderCompareSummary}, importer, matching, diagnostics, model::{ImportStats,SourceInfo,MatchRow,MultiMatchRow}, resources::ResourceSettings};
 
 #[derive(Clone,Copy,PartialEq,Eq)]
+#[allow(dead_code)]
 enum Page{Overview,Import,Matching,Results,Monitoring,Journal,Settings}
 type NavItem = (Page, &'static str, &'static str);
 type NavGroup = (&'static str, &'static [NavItem]);
@@ -47,6 +48,7 @@ type DiskSpaceResult = Result<u64, String>;
 type ResourceSaveResult = Result<(), String>;
 enum JournalData { Operations(Vec<OperationEntry>), Errors(Vec<ImportErrorEntry>) }
 
+#[allow(dead_code)]
 pub struct SnapshotApp{
     page:Page,
     data_dir:String,
@@ -287,6 +289,7 @@ impl SnapshotApp{
             let _ = tx.send(result);
         });
     }
+    #[allow(dead_code)]
     fn request_result_page(&mut self) {
         if self.result_page_rx.is_some() || self.match_rx.is_some() { return; }
         let Some((left,right)) = self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok()) else { return; };
@@ -353,6 +356,7 @@ impl SnapshotApp{
         });
     }
 
+    #[allow(dead_code)]
     fn export_matches_with(&mut self, format: &str) {
         if self.export_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() || self.all_pairs_rx.is_some() || self.result_page_rx.is_some() {
             self.status="Дождитесь завершения текущей операции перед экспортом".into();
