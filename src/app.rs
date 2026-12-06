@@ -1156,18 +1156,31 @@ impl eframe::App for SnapshotApp{
                                 if self.discovery_rx.is_some() { ui.spinner(); ui.label("Сканирование папки…"); }
                                 else { ui.label("Выберите файл — автоматического импорта нет."); }
                             });
-                            for file in &self.discovered_files {
-                                ui.horizontal(|ui| {
-                                    ui.label("▤");
-                                    ui.vertical(|ui| {
-                                        let size = file.size_bytes as f64;
-                                        let size_label = if size >= 1_073_741_824.0 { format!("{:.2} ГБ", size / 1_073_741_824.0) } else if size >= 1_048_576.0 { format!("{:.1} МБ", size / 1_048_576.0) } else { format!("{:.0} КБ", size / 1024.0) };
-                                        ui.label(egui::RichText::new(format!("{} · {}", file.name, size_label)).strong().color(egui::Color32::from_rgb(225, 233, 244)));
-                                        ui.label(egui::RichText::new(&file.note).color(egui::Color32::from_rgb(176, 190, 208)));
-                                    });
-                                    if ui.small_button("Выбрать").clicked() { self.file_path = file.path.display().to_string(); self.diagnostic_report.clear(); self.diagnostic_passed = false; }
-                                });
-                            }
+                            egui::ScrollArea::vertical().max_height(260.0).show_rows(
+                                ui,
+                                48.0,
+                                self.discovered_files.len(),
+                                |ui, rows| {
+                                    for index in rows {
+                                        let file = &self.discovered_files[index];
+                                        ui.horizontal(|ui| {
+                                            ui.label(egui::RichText::new("▤").color(egui::Color32::from_rgb(112, 174, 231)));
+                                            ui.vertical(|ui| {
+                                                let size = file.size_bytes as f64;
+                                                let size_label = if size >= 1_073_741_824.0 { format!("{:.2} ГБ", size / 1_073_741_824.0) } else if size >= 1_048_576.0 { format!("{:.1} МБ", size / 1_048_576.0) } else { format!("{:.0} КБ", size / 1024.0) };
+                                                ui.label(egui::RichText::new(format!("{} · {}", file.name, size_label)).strong().color(egui::Color32::from_rgb(225, 233, 244)));
+                                                ui.label(egui::RichText::new(&file.note).small().color(egui::Color32::from_rgb(176, 190, 208)));
+                                            });
+                                            if ui.small_button("Выбрать").clicked() {
+                                                self.file_path = file.path.display().to_string();
+                                                self.diagnostic_report.clear();
+                                                self.diagnostic_passed = false;
+                                            }
+                                        });
+                                        ui.add_space(3.0);
+                                    }
+                                },
+                            );
                         });
                         if !self.diagnostic_report.is_empty() {
                             ui.add_space(8.0);
@@ -1322,19 +1335,25 @@ impl eframe::App for SnapshotApp{
                                     }
                                     ui.label(format!("Выбрано: {} / 200", self.multi_selected.len()));
                                 });
-                                egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                                    for source in sources {
-                                        let mut selected = self.multi_selected.contains(&source.id);
-                                        if ui.checkbox(&mut selected, format!("{} · {} записей · {} · #{}",source.name,source.record_count,source_status_label(&source.status),source.id)).changed() {
-                                            if selected && self.multi_selected.len() < 200 { self.multi_selected.push(source.id); }
-                                            if !selected { self.multi_selected.retain(|id| *id != source.id); }
-                                            self.multi_count=None;
-                                            self.multi_preview.clear();
-                                            self.all_pairs_result=None;
-                                            self.all_pairs_page=0;
+                                egui::ScrollArea::vertical().max_height(220.0).show_rows(
+                                    ui,
+                                    30.0,
+                                    sources.len(),
+                                    |ui, rows| {
+                                        for index in rows {
+                                            let source = &sources[index];
+                                            let mut selected = self.multi_selected.contains(&source.id);
+                                            if ui.checkbox(&mut selected, format!("{} · {} записей · {} · #{}",source.name,source.record_count,source_status_label(&source.status),source.id)).changed() {
+                                                if selected && self.multi_selected.len() < 200 { self.multi_selected.push(source.id); }
+                                                if !selected { self.multi_selected.retain(|id| *id != source.id); }
+                                                self.multi_count=None;
+                                                self.multi_preview.clear();
+                                                self.all_pairs_result=None;
+                                                self.all_pairs_page=0;
+                                            }
                                         }
-                                    }
-                                });
+                                    },
+                                );
                             });
                             if self.multi_rx.is_some() {
                                 ui.horizontal(|ui| { ui.spinner(); ui.strong("Считаем пересечения в SQLite…"); });

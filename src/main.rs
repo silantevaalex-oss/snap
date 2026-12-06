@@ -30,6 +30,7 @@ fn main() -> eframe::Result<()> {
         Box::new(|cc| {
             let mut style = (*cc.egui_ctx.style_of(egui::Theme::Dark)).clone();
             style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+            style.spacing.combo_width = 220.0;
             style.spacing.button_padding = egui::vec2(12.0, 8.0);
             style.spacing.interact_size = egui::vec2(40.0, 32.0);
             style.spacing.indent = 18.0;
@@ -48,6 +49,9 @@ fn main() -> eframe::Result<()> {
             style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(57, 73, 94));
             style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(45, 70, 98);
             style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(42, 91, 145);
+            style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(91, 139, 190));
+            style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(105, 166, 226));
+            style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(193, 205, 220));
             cc.egui_ctx.set_visuals(style.visuals.clone());
             cc.egui_ctx.set_style_of(egui::Theme::Dark, style);
             cc.egui_ctx.set_pixels_per_point(1.08);
