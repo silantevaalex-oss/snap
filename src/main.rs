@@ -20,8 +20,8 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1440.0, 920.0])
-            .with_min_inner_size([1180.0, 760.0]),
+            .with_inner_size([1360.0, 860.0])
+            .with_min_inner_size([980.0, 640.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -29,15 +29,15 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| {
             let mut style = (*cc.egui_ctx.style_of(egui::Theme::Dark)).clone();
-            style.spacing.item_spacing = egui::vec2(14.0, 12.0);
-            style.spacing.button_padding = egui::vec2(16.0, 11.0);
-            style.spacing.interact_size = egui::vec2(44.0, 36.0);
-            style.spacing.indent = 22.0;
-            style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(16.0));
-            style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(15.5));
-            style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(13.5));
-            style.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(25.0));
-            style.spacing.window_margin = egui::Margin::same(14);
+            style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+            style.spacing.button_padding = egui::vec2(12.0, 8.0);
+            style.spacing.interact_size = egui::vec2(40.0, 32.0);
+            style.spacing.indent = 18.0;
+            style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(15.0));
+            style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(14.5));
+            style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(12.5));
+            style.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(24.0));
+            style.spacing.window_margin = egui::Margin::same(12);
             style.visuals.panel_fill = egui::Color32::from_rgb(16, 23, 34);
             style.visuals.window_fill = egui::Color32::from_rgb(23, 32, 46);
             style.visuals.faint_bg_color = egui::Color32::from_rgb(29, 41, 57);

@@ -823,7 +823,7 @@ impl eframe::App for SnapshotApp{
             None => {}
         }
         let busy = self.resource_save_rx.is_some() || self.data_dir_switch_rx.is_some() || self.source_refresh_rx.is_some() || self.delete_source_rx.is_some() || self.journal_rx.is_some() || self.import_rx.is_some() || self.match_rx.is_some() || self.multi_rx.is_some() || self.all_pairs_rx.is_some() || self.warm_rx.is_some() || self.result_page_rx.is_some() || self.export_rx.is_some() || self.diagnostic_rx.is_some() || self.self_test_rx.is_some() || self.discovery_rx.is_some();
-        let records: i64 = self.sources.iter().map(|s| s.record_count).sum();
+        let records: i64 = self.sources.iter().fold(0_i64, |total, source| total.saturating_add(source.record_count.max(0)));
         let ready = self.db.is_some();
         egui::Panel::top("top").show(ui, |ui| {
             egui::Frame::new()
@@ -883,11 +883,12 @@ impl eframe::App for SnapshotApp{
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(8.0);
-                let source_list_for_labels = self.sources.clone();
-                let source_label = |id: &str| id.parse::<i64>().ok()
-                    .and_then(|n| source_list_for_labels.iter().find(|source| source.id == n))
-                    .map(|source| format!("{} · {} записей · {}", source.name, source.record_count, source_status_label(&source.status)))
-                    .unwrap_or_else(|| "Источник не выбран".into());
+                fn source_label(sources: &[SourceInfo], id: &str) -> String {
+                    id.parse::<i64>().ok()
+                        .and_then(|n| sources.iter().find(|source| source.id == n))
+                        .map(|source| format!("{} · {} записей · {}", source.name, source.record_count, source_status_label(&source.status)))
+                        .unwrap_or_else(|| "Источник не выбран".into())
+                }
                 match self.page {
                     Page::Overview => {
                         ui.heading(egui::RichText::new("Обзор").size(27.0).strong());
@@ -994,7 +995,6 @@ impl eframe::App for SnapshotApp{
                                     .filter(|source| needle.is_empty()
                                         || source.name.to_lowercase().contains(&needle)
                                         || source.path.to_lowercase().contains(&needle))
-                                    .cloned()
                                     .collect::<Vec<_>>();
                                 sources.sort_by_key(|source| source.id);
                                 if self.source_sort_desc { sources.reverse(); }
@@ -1232,14 +1232,14 @@ impl eframe::App for SnapshotApp{
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
                                     ui.label("ИСТОЧНИК A");
-                                    egui::ComboBox::from_id_salt("source_a").selected_text(source_label(&self.left_id)).show_ui(ui, |ui| {
+                                    egui::ComboBox::from_id_salt("source_a").selected_text(source_label(&self.sources, &self.left_id)).show_ui(ui, |ui| {
                                         for s in &sources { ui.selectable_value(&mut self.left_id, s.id.to_string(), format!("{} · #{}", s.name, s.id)); }
                                     });
                                 });
                                 ui.add_space(12.0);
                                 ui.vertical(|ui| {
                                     ui.label("ИСТОЧНИК B");
-                                    egui::ComboBox::from_id_salt("source_b").selected_text(source_label(&self.right_id)).show_ui(ui, |ui| {
+                                    egui::ComboBox::from_id_salt("source_b").selected_text(source_label(&self.sources, &self.right_id)).show_ui(ui, |ui| {
                                         for s in &sources { ui.selectable_value(&mut self.right_id, s.id.to_string(), format!("{} · #{}", s.name, s.id)); }
                                     });
                                 });
