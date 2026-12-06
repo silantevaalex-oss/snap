@@ -212,9 +212,9 @@ impl Database {
         self.create_source_fingerprinted(name, path, None)
     }
 
-    /// Register a source using both canonical path and a streaming content fingerprint.
-    /// The fingerprint is unique across paths, preventing accidental re-imports
-    /// of renamed or copied datasets.
+    /// Register a source by canonical path. Content fingerprints identify a
+    /// particular version at that path; equal content in different folders is
+    /// deliberately kept as separate sources for cross-folder comparison.
     pub fn create_source_fingerprinted(
         &mut self,
         name: &str,
@@ -517,14 +517,18 @@ mod tests {
     }
 
     #[test]
-    fn identical_content_fingerprint_is_rejected_across_paths() {
+    fn identical_content_in_different_folders_remains_two_sources() {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("snapshot.sqlite");
         let mut db = Database::open(&db_path).unwrap();
-        db.create_source_fingerprinted("first", "D:\\data\\first.txt", Some("same-sha256")).unwrap();
-        let error = db.create_source_fingerprinted("copy", "D:\\data\\copy.txt", Some("same-sha256")).unwrap_err();
-        assert!(error.to_string().contains("идентичным содержимым"));
-        assert_eq!(db.sources().unwrap().len(), 1);
+        let first = db.create_source_fingerprinted(
+            "first", "D:\\data\\first.txt", Some("same-sha256")
+        ).unwrap();
+        let copy = db.create_source_fingerprinted(
+            "copy", "D:\\data\\copy.txt", Some("same-sha256")
+        ).unwrap();
+        assert_ne!(first, copy);
+        assert_eq!(db.sources().unwrap().len(), 2);
     }
 
     #[test]
