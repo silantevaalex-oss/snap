@@ -1243,6 +1243,9 @@ impl eframe::App for SnapshotApp{
                                         for s in &sources { ui.selectable_value(&mut self.right_id, s.id.to_string(), format!("{} · #{}", s.name, s.id)); }
                                     });
                                 });
+                                if ui.small_button("⇄ Поменять местами A и B").clicked() {
+                                    std::mem::swap(&mut self.left_id, &mut self.right_id);
+                                }
                             });
                             let pair = self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
                             let valid = pair.map(|(a,b)| a != b).unwrap_or(false) && sources.len() > 1;
@@ -1279,7 +1282,7 @@ impl eframe::App for SnapshotApp{
                         ui.add_space(14.0);
                         ui.heading("Сопоставление нескольких источников");
                         ui.label(egui::RichText::new("Отметьте от 2 до 200 наборов. Результат содержит уникальные значения, присутствующие минимум в двух источниках.").color(egui::Color32::from_gray(155)));
-                        let selected_records: i64 = sources.iter().filter(|source| self.multi_selected.contains(&source.id)).map(|source| source.record_count).sum();
+                        let selected_records: i64 = sources.iter().filter(|source| self.multi_selected.contains(&source.id)).fold(0_i64, |total, source| total.saturating_add(source.record_count.max(0)));
                         let selected_pairs = self.multi_selected.len().saturating_mul(self.multi_selected.len().saturating_sub(1)) / 2;
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.horizontal(|ui| {

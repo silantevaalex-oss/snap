@@ -65,6 +65,9 @@ pub fn page_matches(
         params![left,right,query,field_filter],
         |row| row.get(0),
     )?;
+    // Bound pagination and prevent usize-to-SQLite integer wraparound.
+    let limit = limit.clamp(1, 500);
+    let offset = offset.min(i64::MAX as usize);
     let order = if descending { "DESC" } else { "ASC" };
     let sql = format!(
         "SELECT a.value,a.field_name,a.record_no,a.raw_value,
@@ -122,6 +125,7 @@ pub fn export_matches(conn:&Connection,left:i64,right:i64,path:&Path)->Result<u6
 }
 
 pub fn sample_matches(conn:&Connection,left:i64,right:i64,limit:usize)->Result<Vec<MatchRow>>{
+    let limit = limit.clamp(1, 500);
     let mut stmt=conn.prepare(
         "SELECT a.value,a.field_name,a.record_no,a.raw_value,b.field_name,b.record_no,b.raw_value
          FROM records a JOIN records b ON b.value=a.value
