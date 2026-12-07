@@ -118,7 +118,7 @@ pub fn check_jsonl_against_blockchair(
         }
         for (line_no, local_id, field) in origins {
             let sats = balance.map(|v| v.to_string()).unwrap_or_default();
-            let btc = balance.map(|v| format!("{:.8}", v as f64 / 100_000_000.0)).unwrap_or_default();
+            let btc = balance.map(|v| format!("{}.{:08}", v / 100_000_000, v % 100_000_000)).unwrap_or_default();
             writer.write_record([
                 line_no.to_string(), local_id.clone(), field.clone(), address.clone(), sats, btc,
                 if balance.is_some() { "found" } else { "not_in_snapshot" }.to_owned(),
@@ -156,12 +156,12 @@ mod tests {
         let output = dir.path().join("balances.csv");
         let address = "1BoatSLRHtKNngkdXEeobR76b53LETtpyT";
         std::fs::write(&jsonl, format!(
-            "{{\"local_id\":7,\"address\":\"{address}\"}}\\n{{\"local_id\":8,\"legacy\":\"{address}\"}}\\n"
+            "{{\"local_id\":7,\"address\":\"{address}\"}}\n{{\"local_id\":8,\"legacy\":\"{address}\"}}\n"
         )).unwrap();
         let file = File::create(&snapshot).unwrap();
         let mut gz = GzEncoder::new(file, Compression::default());
-        writeln!(gz, "address\\tbalance\\treceived").unwrap();
-        writeln!(gz, "{address}\\t123456789\\t999").unwrap();
+        writeln!(gz, "address\tbalance\treceived").unwrap();
+        writeln!(gz, "{address}\t123456789\t999").unwrap();
         gz.finish().unwrap();
 
         let report = check_jsonl_against_blockchair(&jsonl, &snapshot, &output).unwrap();
@@ -180,8 +180,8 @@ mod tests {
         let jsonl = dir.path().join("input.jsonl");
         let snapshot = dir.path().join("bad.tsv");
         let output = dir.path().join("out.csv");
-        std::fs::write(&jsonl, "{\"address\":\"1BoatSLRHtKNngkdXEeobR76b53LETtpyT\"}\\n").unwrap();
-        std::fs::write(&snapshot, "address\\treceived\\n1BoatSLRHtKNngkdXEeobR76b53LETtpyT\\t5\\n").unwrap();
+        std::fs::write(&jsonl, "{\"address\":\"1BoatSLRHtKNngkdXEeobR76b53LETtpyT\"}\n").unwrap();
+        std::fs::write(&snapshot, "address\treceived\n1BoatSLRHtKNngkdXEeobR76b53LETtpyT\t5\n").unwrap();
         let error = check_jsonl_against_blockchair(&jsonl, &snapshot, &output).unwrap_err();
         assert!(error.to_string().contains("balance"));
     }
