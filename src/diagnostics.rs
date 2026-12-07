@@ -168,7 +168,7 @@ mod tests {
         let path = dir.path().join("blockchair_bitcoin_addresses_latest.tsv.gz");
         let file = std::fs::File::create(&path).unwrap();
         let mut gzip = GzEncoder::new(file, Compression::fast());
-        gzip.write_all(b"address\\tbalance\\n1BoatSLRHtKNngkdXEeobR76b53LETtpyT\\t0\\n").unwrap();
+        gzip.write_all(b"address\tbalance\n1BoatSLRHtKNngkdXEeobR76b53LETtpyT\t0\n").unwrap();
         gzip.finish().unwrap();
 
         let report = inspect_file(&path).unwrap();
@@ -188,7 +188,7 @@ mod tests {
         let path = dir.path().join("blockchair_bitcoin_addresses_latest.tsv.gz");
         let file = std::fs::File::create(&path).unwrap();
         let mut gzip = GzEncoder::new(file, Compression::fast());
-        gzip.write_all(b"wallet\\tbalance\\nnot-an-address\\t0\\n").unwrap();
+        gzip.write_all(b"wallet\tbalance\nnot-an-address\t0\n").unwrap();
         gzip.finish().unwrap();
 
         let report = inspect_file(&path).unwrap();
