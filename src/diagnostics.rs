@@ -160,6 +160,44 @@ pub fn inspect_file(path: &Path) -> Result<FileDiagnostic> {
 mod tests {
     use super::*;
     #[test]
+    fn inspects_blockchair_gzip_tsv_using_address_column() {
+        use flate2::{write::GzEncoder, Compression};
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("blockchair_bitcoin_addresses_latest.tsv.gz");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut gzip = GzEncoder::new(file, Compression::fast());
+        gzip.write_all(b"address\\tbalance\\n1BoatSLRHtKNngkdXEeobR76b53LETtpyT\\t0\\n").unwrap();
+        gzip.finish().unwrap();
+
+        let report = inspect_file(&path).unwrap();
+        assert!(report.gzip);
+        assert_eq!(report.detected_format, "TSV-кандидат");
+        assert_eq!(report.valid_address_samples, 1);
+        assert_eq!(report.invalid_samples, 0);
+        assert!(report.headers.iter().any(|header| header == "address"));
+    }
+
+    #[test]
+    fn blockchair_wrong_tsv_header_is_not_reported_as_importable() {
+        use flate2::{write::GzEncoder, Compression};
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("blockchair_bitcoin_addresses_latest.tsv.gz");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut gzip = GzEncoder::new(file, Compression::fast());
+        gzip.write_all(b"wallet\\tbalance\\nnot-an-address\\t0\\n").unwrap();
+        gzip.finish().unwrap();
+
+        let report = inspect_file(&path).unwrap();
+        assert_eq!(report.detected_format, "TSV-кандидат");
+        assert_eq!(report.valid_address_samples, 0);
+        assert!(report.notes.iter().any(|note| note.contains("адресные столбцы")));
+    }
+
+    #[test]
     fn inspects_jsonl_and_reports_valid_address_fields() {
         let dir=tempfile::tempdir().unwrap();
         let path=dir.path().join("sample.jsonl");
