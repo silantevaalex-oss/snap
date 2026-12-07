@@ -61,27 +61,13 @@ pub fn import_file_with_progress(
     }
     let path_text = path.to_string_lossy().to_string();
     let bytes_total = std::fs::metadata(path).map(|m|m.len()).unwrap_or(0);
-    // Fingerprinting is a separate streaming phase. Publish byte progress so
-    // very large files never look like a hung application in the monitor.
+    // Validate the container and its schema before the expensive full-file
+    // fingerprint pass. This makes a wrong/malformed Blockchair archive fail
+    // immediately instead of appearing stuck while hashing tens of gigabytes.
     if let Ok(mut state) = progress.lock() {
         state.bytes_total = bytes_total;
         state.bytes_read = 0;
-        state.message = "Подготовка источника: вычисление SHA-256…".into();
-    }
-    let fingerprint = fingerprint_file(path, &progress, &cancel)?;
-    if let Some((source_id, record_count)) = db.completed_source_for_path_fingerprint(path, &fingerprint)? {
-        let stats = ImportStats {
-            source_id, records_read: record_count, records_inserted: 0,
-            duplicates: 0, errors: 0, bytes_read: bytes_total, bytes_total,
-            finished: true,
-            message: "Файл не изменился · готовый индекс использован повторно".into(),
-        };
-        if let Ok(mut state) = progress.lock() { *state = stats.clone(); }
-        return Ok(stats);
-    }
-    if let Ok(mut state) = progress.lock() {
-        state.bytes_read = 0;
-        state.message = "Хеш готов · начинается чтение данных".into();
+        state.message = "Быстрая проверка формата и структуры…".into();
     }
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let byte_counter = Arc::new(AtomicU64::new(0));
@@ -119,6 +105,29 @@ pub fn import_file_with_progress(
     // reader is reopened independently so the actual parser still starts at byte zero.
     if let Format::Delimited(delimiter) = format {
         validate_delimited_header(path, delimiter)?;
+    }
+
+    // Only after a cheap format/schema preflight do we read the whole archive
+    // for a stable fingerprint. Progress is explicit during this unavoidable
+    // streaming pass; completed unchanged sources are reused without reindexing.
+    if let Ok(mut state) = progress.lock() {
+        state.bytes_read = 0;
+        state.message = "Структура подтверждена · вычисление SHA-256…".into();
+    }
+    let fingerprint = fingerprint_file(path, &progress, &cancel)?;
+    if let Some((source_id, record_count)) = db.completed_source_for_path_fingerprint(path, &fingerprint)? {
+        let stats = ImportStats {
+            source_id, records_read: record_count, records_inserted: 0,
+            duplicates: 0, errors: 0, bytes_read: bytes_total, bytes_total,
+            finished: true,
+            message: "Файл не изменился · готовый индекс использован повторно".into(),
+        };
+        if let Ok(mut state) = progress.lock() { *state = stats.clone(); }
+        return Ok(stats);
+    }
+    if let Ok(mut state) = progress.lock() {
+        state.bytes_read = 0;
+        state.message = "Хеш готов · начинается чтение данных".into();
     }
     let source_id = db.create_source_fingerprinted(source_name, &path_text, Some(&fingerprint))?;
     db.set_source_status(source_id, "running")?;
@@ -533,6 +542,46 @@ fn import_delimited<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,delim
 #[cfg(test)]
 mod bounded_reader_tests {
     use super::*;
+    #[test]
+    fn blockchair_gzip_tsv_imports_address_column() {
+        use flate2::{write::GzEncoder, Compression};
+
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("blockchair_bitcoin_addresses_latest.tsv.gz");
+        let file = std::fs::File::create(&input).unwrap();
+        let mut gzip = GzEncoder::new(file, Compression::fast());
+        gzip.write_all(
+            b"address\\tbalance\\n1BoatSLRHtKNngkdXEeobR76b53LETtpyT\\t0\\n",
+        ).unwrap();
+        gzip.finish().unwrap();
+
+        let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+        let stats = import_file(&mut db, &input, "Blockchair fixture").unwrap();
+
+        assert_eq!(stats.records_read, 1);
+        assert_eq!(stats.records_inserted, 1);
+        assert_eq!(stats.errors, 0);
+        assert_eq!(db.sources().unwrap()[0].record_count, 1);
+    }
+
+    #[test]
+    fn blockchair_wrong_header_fails_before_fingerprinting_or_source_creation() {
+        use flate2::{write::GzEncoder, Compression};
+
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("blockchair_bitcoin_addresses_latest.tsv.gz");
+        let file = std::fs::File::create(&input).unwrap();
+        let mut gzip = GzEncoder::new(file, Compression::fast());
+        gzip.write_all(b"wallet\\tbalance\\nnot-an-address\\t0\\n").unwrap();
+        gzip.finish().unwrap();
+
+        let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
+        let error = import_file(&mut db, &input, "Invalid Blockchair fixture").unwrap_err();
+
+        assert!(error.to_string().contains("no searchable address columns"));
+        assert!(db.sources().unwrap().is_empty());
+    }
+
     #[test]
     fn cancelled_import_before_start_does_not_register_source() {
         let dir = tempfile::tempdir().unwrap();
