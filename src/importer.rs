@@ -542,6 +542,8 @@ fn import_delimited<R:Read>(sender:&Sender<DbMessage>,_source:i64,reader:R,delim
 #[cfg(test)]
 mod bounded_reader_tests {
     use super::*;
+    use std::io::Write;
+
     #[test]
     fn blockchair_gzip_tsv_imports_address_column() {
         use flate2::{write::GzEncoder, Compression};
@@ -551,7 +553,7 @@ mod bounded_reader_tests {
         let file = std::fs::File::create(&input).unwrap();
         let mut gzip = GzEncoder::new(file, Compression::fast());
         gzip.write_all(
-            b"address\\tbalance\\n1BoatSLRHtKNngkdXEeobR76b53LETtpyT\\t0\\n",
+            b"address\tbalance\n1BoatSLRHtKNngkdXEeobR76b53LETtpyT\t0\n",
         ).unwrap();
         gzip.finish().unwrap();
 
@@ -572,7 +574,7 @@ mod bounded_reader_tests {
         let input = dir.path().join("blockchair_bitcoin_addresses_latest.tsv.gz");
         let file = std::fs::File::create(&input).unwrap();
         let mut gzip = GzEncoder::new(file, Compression::fast());
-        gzip.write_all(b"wallet\\tbalance\\nnot-an-address\\t0\\n").unwrap();
+        gzip.write_all(b"wallet\tbalance\nnot-an-address\t0\n").unwrap();
         gzip.finish().unwrap();
 
         let mut db = Database::open(&dir.path().join("snapshot.sqlite")).unwrap();
