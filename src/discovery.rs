@@ -40,12 +40,14 @@ pub fn discover_known_sources(directory: &Path) -> std::io::Result<Vec<Discovere
             file.read_exact(&mut signature).is_ok() && signature == [0x1f, 0x8b]
         };
 
-        let (supported, note) = match *name {
-            "all.bin.gz" => (false, "Нужна проверка структуры BIN; автоматически не импортируется"),
-            "all.blf.gz" => (false, "Формат BLF не установлен; импорт отключён"),
-            "all.hex.gz" => (false, "Импорт отключён до подтверждения длины и структуры записей"),
-            "bitcoin-v1.txt.gz" => (false, "Импорт отключён до проверки Base58Check P2PKH и version byte"),
-            "blockchair_bitcoin_addresses_latest.tsv.gz" => (false, "Импорт отключён до проверки реальных заголовков и схемы"),
+        // Delimited inputs are still checked for a real searchable address
+        // column by the importer before any data is indexed.
+        let (format_supported, note) = match *name {
+            "all.bin.gz" => (false, "Формат BIN не поддерживается: структура записей не подтверждена"),
+            "all.blf.gz" => (false, "Формат BLF не поддерживается"),
+            "all.hex.gz" => (true, "HEX: потоковая проверка строк по 40 шестнадцатеричным символам"),
+            "bitcoin-v1.txt.gz" => (true, "TXT: каждая строка проверяется как Bitcoin-адрес с контрольной суммой"),
+            "blockchair_bitcoin_addresses_latest.tsv.gz" => (true, "Blockchair TSV.GZ: перед импортом проверяется заголовок и наличие столбца address"),
             _ => (false, "Неизвестный формат"),
         };
 
@@ -54,8 +56,10 @@ pub fn discover_known_sources(directory: &Path) -> std::io::Result<Vec<Discovere
             path,
             size_bytes: metadata.len(),
             gzip_signature,
-            supported: supported && gzip_signature,
-            note: if gzip_signature { note.to_owned() } else {
+            supported: format_supported && gzip_signature,
+            note: if gzip_signature {
+                note.to_owned()
+            } else {
                 "Ожидалась GZIP-сигнатура; файл не будет импортирован".to_owned()
             },
         });
@@ -74,12 +78,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut known = fs::File::create(dir.path().join("all.blf.gz")).unwrap();
         known.write_all(&[0x1f, 0x8b, 0x08, 0x00]).unwrap();
-        fs::write(dir.path().join("unlisted.jsonl"), "{}\n").unwrap();
+        fs::write(dir.path().join("unlisted.jsonl"), "{}\\n").unwrap();
 
         let found = discover_known_sources(dir.path()).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "all.blf.gz");
         assert!(!found[0].supported);
         assert!(found[0].gzip_signature);
+    }
+
+    #[test]
+    fn blockchair_tsv_is_marked_supported_only_with_gzip_signature() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("blockchair_bitcoin_addresses_latest.tsv.gz");
+        let mut file = fs::File::create(&path).unwrap();
+        file.write_all(&[0x1f, 0x8b, 0x08, 0x00]).unwrap();
+
+        let found = discover_known_sources(dir.path()).unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].supported);
+        assert!(found[0].note.contains("столбца address"));
     }
 }
