@@ -52,9 +52,8 @@ pub fn check_jsonl_against_blockchair(
         let local_id = object.get("local_id").map(value_as_string).unwrap_or_default();
         for field in ADDRESS_FIELDS {
             if let Some(raw) = object.get(*field).and_then(Value::as_str) {
-                let address = raw.trim();
-                if !address.is_empty() {
-                    candidates.entry(address.to_owned()).or_default()
+                if let Some(address) = normalize_address(raw) {
+                    candidates.entry(address).or_default()
                         .push((line_no, local_id.clone(), (*field).to_owned()));
                 }
             }
@@ -62,9 +61,8 @@ pub fn check_jsonl_against_blockchair(
         // Some Puzzle Lab exports store the primary address only as "value".
         // Accept it only when it looks like a Bitcoin address; never inspect private-key fields.
         if let Some(raw) = object.get("value").and_then(Value::as_str) {
-            let address = raw.trim();
-            if looks_like_bitcoin_address(address) {
-                candidates.entry(address.to_owned()).or_default()
+            if let Some(address) = normalize_address(raw) {
+                candidates.entry(address).or_default()
                     .push((line_no, local_id, "value".to_owned()));
             }
         }
@@ -93,12 +91,12 @@ pub fn check_jsonl_against_blockchair(
     let mut found: HashMap<String, u64> = HashMap::with_capacity(candidates.len());
     for (row_no, row) in tsv.records().enumerate() {
         let row = row.with_context(|| format!("ошибка TSV Blockchair в записи {}", row_no + 2))?;
-        let Some(address) = row.get(address_col).map(str::trim).filter(|s| !s.is_empty()) else { continue; };
-        if !candidates.contains_key(address) { continue; }
+        let Some(address) = row.get(address_col).and_then(normalize_address) else { continue; };
+        if !candidates.contains_key(&address) { continue; }
         let raw_balance = row.get(balance_col).unwrap_or("").trim();
         let satoshis: u64 = raw_balance.parse()
             .with_context(|| format!("неверный balance для адреса {address}: {raw_balance}"))?;
-        found.insert(address.to_owned(), satoshis);
+        found.insert(address, satoshis);
     }
 
     let mut writer = csv::Writer::from_path(output_csv)
@@ -135,11 +133,6 @@ fn value_as_string(value: &Value) -> String {
         Value::Number(n) => n.to_string(),
         _ => String::new(),
     }
-}
-
-fn looks_like_bitcoin_address(value: &str) -> bool {
-    (value.starts_with('1') || value.starts_with('3')) && (26..=35).contains(&value.len())
-        || value.to_ascii_lowercase().starts_with("bc1") && (14..=90).contains(&value.len())
 }
 
 #[cfg(test)]
