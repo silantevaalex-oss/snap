@@ -1,68 +1,47 @@
-# Snapshot 1.0
+# Snapshot 2.0
 
-Snapshot is a Windows x64 desktop application for importing user-provided datasets,
-normalizing supported records, building a local SQLite index, and performing exact
-set-to-set matching. It does not generate, guess, or brute-force private keys.
+Snapshot is a Windows x64 desktop application for automatic exact matching between two local folders.
 
-## Current implementation
+## Default workflow
 
-- Rust desktop shell with seven navigation sections.
-- SQLite database in a user-selected data directory.
-- Streaming CSV/TSV, JSONL, TXT, HEX and fixed-width BIN import.
-- GZIP decompression as a stream (detected by file magic, not just extension).
-- Batched SQLite writes, one writer, WAL, bounded import batches.
-- Import counters and bounded error messages stored in SQLite.
-- Exact normalized-string matching with SQL indexes.
-- CSV export of exact matches.
-- Basic unit/integration tests for normalization, formats, duplicates and exact matching.
+- Reference datasets: `D:\\baza`.
+- Candidate datasets: `D:\\puzzle-lab-v3\\dist\\results`.
+- Combined match reports: `D:\\puzzle-lab-v3\\dist\\results\\resuits`.
+
+Launch Snapshot and press **Сопоставить всё**. There is no manual file picker, per-file diagnostic gate, or separate import confirmation in the normal workflow.
+
+At startup the application performs a fast folder inventory using directory entries and file metadata only. It does not hash, decompress, or parse large files while opening the UI. On comparison, new or changed files are indexed automatically in a background worker; unchanged files reuse their completed SQLite index. The generated `resuits` directory is excluded from candidate discovery so prior reports are never fed back as input.
+
+The comparison is cross-folder: every indexed file under `D:\\baza` is compared against every indexed file under the candidate `results` folder. A single combined CSV report is written per run, with the matched address, reference filename/field/record and candidate filename/field/record. Existing reports are not overwritten.
+
+Supported input formats: CSV, TSV, JSONL, NDJSON, TXT and HEX, optionally GZIP-compressed. For structured files, searchable address columns are `address`, `legacy`, `legacy_uncompressed`, `nested_segwit`, and `native_segwit`. `value`, private keys and WIF fields are never interpreted as addresses or exported.
+
+## Processing and storage
+
+- Rust desktop application using eframe/egui 0.38.
+- SQLite local index, WAL mode, unique source/value index and batched writes.
+- Streaming GZIP decompression; files are not expanded fully into RAM.
+- Background indexing and matching; the UI remains responsive and shows current file/byte progress.
+- Unchanged files are reused after a streaming SHA-256 fingerprint check. A changed file at the same path replaces its old index entry.
+- Import failures are recorded as warnings and do not silently become successful matches.
+- User cancellation is checked between files and within the streaming importer.
+- Private-key/WIF columns are excluded from searchable address fields.
+
+The SQLite database remains in the configured Snapshot data directory (default `D:\\SnapshotData`). It is an internal cache/index, not a manual import staging area. Do not delete the database while a comparison is running.
+
+## Resource controls and known limits
+
+The parser and SQLite writer use a bounded queue and configurable batch sizes. CPU/RAM controls are cooperative estimates, not operating-system hard limits. GZIP files are fingerprinted and then streamed for parsing; a first-time large dataset still requires a full read to build the local index. On subsequent runs, the index is reused, but the file is fingerprinted again to detect changes.
+
+The matching self-test is available as `snapshot.exe --test-matching`. It validates the exact matching engine independently of real-world folder contents.
 
 ## Build on Windows 10/11 x64
 
-Install the stable Rust toolchain and the Visual Studio C++ Build Tools workload
-(Desktop development with C++), then run:
+Requirements:
+- Rust stable MSVC toolchain for `x86_64-pc-windows-msvc`;
+- Visual Studio Build Tools with **Desktop development with C++** and a Windows SDK;
+- Windows x64.
 
-```powershell
-cargo test
-cargo build --release
-```
+Run `BUILD.bat`. The output is placed in `dist\\`. A prepared offline dependency bundle contains `Cargo.lock`, `vendor\\` and `.cargo\\config.toml`.
 
-The executable is `target\release\snapshot.exe`.
-
-## First launch
-
-Choose a data folder on D: (recommended: `D:\SnapshotData`). Choose an input file
-and import it. For comparisons, import each dataset as a separate source, then use
-the Matching page to compare two source IDs.
-
-## Supported input interpretation
-
-- CSV/TSV: header-based. Recognized fields include `address`, `value`, `legacy`,
-  `legacy_uncompressed`, `nested_segwit`, `native_segwit`, `wif`, `balance`.
-  Address-like fields become searchable values. `balance` is preserved as raw source
-  text and is not assigned an assumed unit.
-- JSONL: extracts known string fields from each JSON object.
-- TXT: one trimmed non-empty value per line.
-- HEX: one 40-character hex record per line is treated as an opaque 20-byte value.
-- BIN: fixed 20-byte records, stored as opaque hex values.
-- GZIP: detected from gzip magic bytes and streamed through a decoder.
-
-Unknown binary formats are not interpreted as Bitcoin addresses. In particular,
-opaque 20-byte records are not assumed to be HASH160.
-
-## Accuracy model
-
-Matching is exact after conservative normalization (trim whitespace; lowercase only
-hex strings). Bitcoin addresses remain case-sensitive. No fuzzy matching is performed.
-A match is only reported when the normalized values are equal in SQLite.
-
-## Important limitations of this initial source package
-
-This is a clean first implementation, not a claim of a tested production release.
-The build and tests must be run on the target Windows machine before distributing it.
-Large-file performance must be benchmarked on the actual D: drive and target laptop.
-The database records the last committed record number as a checkpoint marker, but
-automatic resume from that marker is not yet implemented. GZIP random seeking is not
-implemented; a future resume implementation must replay the stream safely.
-The current UI is deliberately compact. Live per-stage throughput charts, cancellation,
-full resume orchestration, and richer result browsing are not yet implemented in this
-initial source package and must not be treated as completed features.
+A successful CI run verifies formatting, tests, Clippy, release compilation, matching self-test, benchmark smoke tests and packaging. It does not replace launching the GUI and validating throughput with the actual datasets on the target laptop.
