@@ -11,10 +11,44 @@ fn main() -> eframe::Result<()> {
         }
         return Ok(());
     }
-    if args.first().is_some_and(|arg| arg == "--check-balances") {\n        if args.len() != 4 {\n            eprintln!("Usage: snapshot.exe --check-balances <input.jsonl> <blockchair.tsv.gz> <output.csv>");\n            std::process::exit(2);\n        }\n        match balance_snapshot::check_jsonl_against_blockchair(\n            std::path::Path::new(&args[1]), std::path::Path::new(&args[2]), std::path::Path::new(&args[3]),\n        ) {\n            Ok(report) => {\n                println!("JSONL records: {}", report.input_records);\n                println!("Unique addresses: {}", report.candidate_addresses);\n                println!("Found: {} (non-zero: {}, zero: {})", report.matched_addresses, report.nonzero_addresses, report.zero_addresses);\n                println!("Not in snapshot: {}", report.missing_addresses);\n                println!("Invalid JSONL records: {}", report.invalid_records);\n                println!("Total BTC: {:.8}", report.total_satoshis as f64 / 100_000_000.0);\n                println!("CSV: {}", args[3]);\n                return Ok(());\n            }\n            Err(error) => { eprintln!("BALANCE CHECK FAILED: {error:#}"); std::process::exit(1); }\n        }\n    }\n    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+    if args.first().is_some_and(|arg| arg == "--check-balances") {
+        if args.len() != 4 {
+            eprintln!("Usage: snapshot.exe --check-balances <input.jsonl> <blockchair.tsv.gz> <output.csv>");
+            std::process::exit(2);
+        }
+        match balance_snapshot::check_jsonl_against_blockchair(
+            std::path::Path::new(&args[1]),
+            std::path::Path::new(&args[2]),
+            std::path::Path::new(&args[3]),
+        ) {
+            Ok(report) => {
+                println!("JSONL records: {}", report.input_records);
+                println!("Unique addresses: {}", report.candidate_addresses);
+                println!(
+                    "Found: {} (non-zero: {}, zero: {})",
+                    report.matched_addresses, report.nonzero_addresses, report.zero_addresses
+                );
+                println!("Not in snapshot: {}", report.missing_addresses);
+                println!("Invalid JSONL records: {}", report.invalid_records);
+                println!(
+                    "Total BTC: {}.{:08}",
+                    report.total_satoshis / 100_000_000,
+                    report.total_satoshis % 100_000_000
+                );
+                println!("CSV: {}", args[3]);
+                return Ok(());
+            }
+            Err(error) => {
+                eprintln!("BALANCE CHECK FAILED: {error:#}");
+                std::process::exit(1);
+            }
+        }
+    }
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!("Snapshot 2.0");
         println!("  snapshot.exe                 Launch the desktop application");
-        println!("  snapshot.exe --test-matching Run the built-in matching self-test");\n        println!("  snapshot.exe --check-balances <input.jsonl> <blockchair.tsv.gz> <output.csv>");
+        println!("  snapshot.exe --test-matching Run the built-in matching self-test");
+        println!("  snapshot.exe --check-balances <input.jsonl> <blockchair.tsv.gz> <output.csv>");
         return Ok(());
     }
 
