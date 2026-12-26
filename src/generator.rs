@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use bitcoin::{
     secp256k1::{Secp256k1, SecretKey},
     Address, Network, PrivateKey, PublicKey,
@@ -71,9 +71,9 @@ pub fn generate_batch(output_dir: &Path, target_address: Option<&str>) -> Result
         let private = PrivateKey::new(secret, Network::Bitcoin);
 
         let legacy = Address::p2pkh(&public, Network::Bitcoin).to_string();
-        let nested = Address::p2shwpkh(&public)
+        let nested = Address::p2shwpkh(&public, Network::Bitcoin)
             .context("derive nested SegWit address")?.to_string();
-        let native = Address::p2wpkh(&public)
+        let native = Address::p2wpkh(&public, Network::Bitcoin)
             .context("derive native SegWit address")?.to_string();
 
         let record = GeneratedAddress {
@@ -160,7 +160,7 @@ mod tests {
         assert_eq!(report.matches, 0);
         assert!(report.match_file.is_none());
         let reader = BufReader::new(File::open(report.batch_file).unwrap());
-        let rows: Vec<String> = reader.lines().map(Result::unwrap).collect();
+        let rows: Vec<String> = reader.lines().map(|line| line.unwrap()).collect();
         assert_eq!(rows.len(), BATCH_SIZE);
         for (index, row) in rows.iter().enumerate() {
             let value: serde_json::Value = serde_json::from_str(row).unwrap();
