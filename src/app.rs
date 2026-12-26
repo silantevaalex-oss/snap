@@ -30,16 +30,23 @@ pub struct SnapshotApp{
     export_path:String,
     generator_status:String,
     generator_file:String,
+    target_address:String,
+    puzzle_folder:String,
+    puzzle_status:String,
 }
 impl SnapshotApp{
     pub fn new(_cc:&eframe::CreationContext<'_>)->Self{
         let data_dir=std::env::var("SNAPSHOT_DATA_DIR").unwrap_or_else(|_|"D:\\SnapshotData".into());
+        let puzzle_folder=PathBuf::from(&data_dir).join("puzzle_snapshots");
+        let _=std::fs::create_dir_all(&puzzle_folder);
         let db_path=PathBuf::from(&data_dir).join("snapshot.sqlite");
         let (db,status)=match Database::open(&db_path){Ok(d)=>(Some(d),"База данных готова".into()),Err(e)=>(None,format!("Ошибка БД: {e}"))};
         let mut app=Self{page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),db,sources:vec![],
             left_id:String::new(),right_id:String::new(),match_count:None,status,import_rx:None,
             import_stats:Arc::new(Mutex::new(ImportStats::default())),export_path:"D:\\SnapshotData\\matches.csv".into(),
-            generator_status:"Готов к генерации".into(),generator_file:String::new()};
+            generator_status:"Готов к генерации".into(),generator_file:String::new(),
+            target_address:String::new(),puzzle_folder:puzzle_folder.display().to_string(),
+            puzzle_status:"Положите файлы .sv, .txt или .csv в папку puzzle_snapshots".into()};
         app.refresh_sources(); app
     }
     fn refresh_sources(&mut self){
@@ -115,6 +122,26 @@ impl eframe::App for SnapshotApp{
                 },
                 Page::Matching=>{
                     ui.heading("Точное сопоставление");
+                    ui.heading("Проверка целевого адреса в снимках BTC Puzzle");
+                    ui.label("Папка снимков:");
+                    ui.monospace(&self.puzzle_folder);
+                    ui.label("Поддерживаемые файлы: .sv, .txt, .csv");
+                    ui.text_edit_singleline(&mut self.target_address);
+                    if ui.button("Проверить целевой адрес в снимках").clicked(){
+                        let folder=PathBuf::from(&self.puzzle_folder);
+                        self.puzzle_status=match crate::puzzle_snapshots::scan_folder(&folder,&self.target_address){
+                            Ok(report)=>{
+                                let mut message=format!("Файлов: {}, прочитано: {}, записей: {}, совпадений: {}",report.files_seen,report.files_read,report.records_seen,report.matches.len());
+                                for hit in report.matches.iter().take(100){message.push_str(&format!("\\n{} : строка {} : {}",hit.file.display(),hit.line,hit.address));}
+                                if !report.unsupported.is_empty(){message.push_str(&format!("\\nНе распознаны (не UTF-8 или неизвестные столбцы CSV): {}",report.unsupported.join(", ")));}
+                                message
+                            },
+                            Err(e)=>format!("Ошибка проверки: {e}")
+                        };
+                    }
+                    ui.label(&self.puzzle_status);
+                    ui.separator();
+                    ui.label("Существующее сопоставление двух импортированных источников:");
                     ui.label("Введите ID двух источников из списка ниже.");
                     ui.horizontal(|ui|{ui.label("Источник A");ui.text_edit_singleline(&mut self.left_id);ui.label("Источник B");ui.text_edit_singleline(&mut self.right_id);});
                     if ui.button("Найти точные совпадения").clicked(){
