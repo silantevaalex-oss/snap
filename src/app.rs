@@ -61,7 +61,7 @@ impl NexusApp {
                 self.last_batch_file = Some(report.batch_file);
                 self.last_match_file = report.match_file;
                 self.status = if report.matches > 0 {
-                    format!("СОВПАДЕНИЕ! Найдено: {}. Отдельный защищённый отчёт создан.", report.matches)
+                    format!("СОВПАДЕНИЕ! Найдено: {}. Создан отдельный файл совпадений.", report.matches)
                 } else if self.check_target {
                     "Пакет создан. Совпадений с целевым адресом нет.".to_owned()
                 } else {
