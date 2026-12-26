@@ -36,13 +36,11 @@ pub fn generate_batch(output_dir: &Path) -> Result<PathBuf> {
     let file = File::create(&output_path)
         .with_context(|| format!("create {}", output_path.display()))?;
     let mut writer = BufWriter::new(file);
-
     let secp = Secp256k1::new();
 
     for index in 1..=BATCH_SIZE {
         let secret = random_secret_key()?;
-        let secp_public = secret.public_key(&secp);
-        let public = PublicKey::new(secp_public);
+        let public = PublicKey::new(secret.public_key(&secp));
         let private = PrivateKey::new(secret, Network::Bitcoin);
 
         let legacy = Address::p2pkh(&public, Network::Bitcoin);
@@ -90,13 +88,13 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = generate_batch(temp.path()).unwrap();
         let reader = BufReader::new(File::open(path).unwrap());
-        let rows: Vec<String> = reader.lines().map(Result::unwrap).collect();
+        let rows: Vec<String> = reader.lines().map(|line| line.unwrap()).collect();
         assert_eq!(rows.len(), BATCH_SIZE);
 
         for (index, row) in rows.iter().enumerate() {
             let value: serde_json::Value = serde_json::from_str(row).unwrap();
             assert_eq!(value["index"].as_u64(), Some(index as u64 + 1));
-            assert!(value["private_key_hex"].as_str().unwrap().len() == 64);
+            assert_eq!(value["private_key_hex"].as_str().unwrap().len(), 64);
             assert!(value["legacy"].as_str().unwrap().starts_with('1'));
             assert!(value["nested_segwit"].as_str().unwrap().starts_with('3'));
             assert!(value["native_segwit"].as_str().unwrap().starts_with("bc1q"));
