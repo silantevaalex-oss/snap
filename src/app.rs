@@ -2,15 +2,15 @@ use eframe::egui;
 use std::{path::PathBuf, sync::{Arc,Mutex}, thread};
 use crossbeam_channel::{bounded,Receiver};
 
-use crate::{database::Database, importer, matching, model::{ImportStats,SourceInfo}};
+use crate::{database::Database, generator, importer, matching, model::{ImportStats,SourceInfo}};
 
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum Page{Overview,Import,Matching,Results,Monitoring,Journal,Settings}
+enum Page{Overview,Import,Matching,Results,Generator,Monitoring,Journal,Settings}
 impl Page{
-    fn all()->[(Self,&'static str);7]{[
+    fn all()->[(Self,&'static str);8]{[
         (Self::Overview,"Обзор"),(Self::Import,"Импорт"),(Self::Matching,"Сопоставление"),
-        (Self::Results,"Результаты"),(Self::Monitoring,"Мониторинг"),(Self::Journal,"Журнал"),
-        (Self::Settings,"Настройки")
+        (Self::Results,"Результаты"),(Self::Generator,"NEXUS 3.0"),(Self::Monitoring,"Мониторинг"),
+        (Self::Journal,"Журнал"),(Self::Settings,"Настройки")
     ]}
 }
 
@@ -28,6 +28,8 @@ pub struct SnapshotApp{
     import_rx:Option<Receiver<Result<ImportStats,String>>>,
     import_stats:Arc<Mutex<ImportStats>>,
     export_path:String,
+    generator_status:String,
+    generator_file:String,
 }
 impl SnapshotApp{
     pub fn new(_cc:&eframe::CreationContext<'_>)->Self{
@@ -36,7 +38,8 @@ impl SnapshotApp{
         let (db,status)=match Database::open(&db_path){Ok(d)=>(Some(d),"База данных готова".into()),Err(e)=>(None,format!("Ошибка БД: {e}"))};
         let mut app=Self{page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),db,sources:vec![],
             left_id:String::new(),right_id:String::new(),match_count:None,status,import_rx:None,
-            import_stats:Arc::new(Mutex::new(ImportStats::default())),export_path:"D:\\SnapshotData\\matches.csv".into()};
+            import_stats:Arc::new(Mutex::new(ImportStats::default())),export_path:"D:\\SnapshotData\\matches.csv".into(),
+            generator_status:"Готов к генерации".into(),generator_file:String::new()};
         app.refresh_sources(); app
     }
     fn refresh_sources(&mut self){
@@ -56,6 +59,16 @@ impl SnapshotApp{
             let _=tx.send(result);
         });
     }
+    fn generate_nexus_batch(&mut self){
+        let output_dir=PathBuf::from(&self.data_dir).join("nexus3");
+        match generator::generate_batch(&output_dir){
+            Ok(path)=>{
+                self.generator_file=path.display().to_string();
+                self.generator_status=format!("Готово: {} Bitcoin-наборов адресов",generator::BATCH_SIZE);
+            }
+            Err(error)=>self.generator_status=format!("Ошибка генерации: {error}"),
+        }
+    }
 }
 impl eframe::App for SnapshotApp{
     fn update(&mut self,ctx:&egui::Context,_frame:&mut eframe::Frame){
@@ -71,13 +84,13 @@ impl eframe::App for SnapshotApp{
             ui.horizontal(|ui|{
                 ui.heading("Snapshot");
                 ui.separator();
-                ui.label("Потоковый импорт · локальная индексация · точное сопоставление");
+                ui.label("Импорт · точное сопоставление · NEXUS 3.0");
             });
         });
         egui::SidePanel::left("navigation").resizable(false).default_width(155.0).show(ctx,|ui|{
             ui.heading("Разделы"); ui.separator();
             for (page,label) in Page::all(){if ui.selectable_label(self.page==page,label).clicked(){self.page=page;}}
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min),|ui|{ui.separator();ui.label("Snapshot 1.0 · локально");});
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min),|ui|{ui.separator();ui.label("Snapshot · NEXUS 3.0");});
         });
         egui::CentralPanel::default().show(ctx,|ui|{
             match self.page{
@@ -123,6 +136,22 @@ impl eframe::App for SnapshotApp{
                         };
                     }
                     ui.label(&self.status);
+                },
+                Page::Generator=>{
+                    ui.heading("NEXUS 3.0 — генератор Bitcoin");
+                    ui.label("Один запуск создаёт ровно 256 независимых ключей и наборов адресов основной сети Bitcoin.");
+                    ui.label("Форматы: Legacy (1…), Nested SegWit (3…), Native SegWit (bc1q…).");
+                    ui.separator();
+                    if ui.button("Сгенерировать 256 адресов").clicked(){self.generate_nexus_batch();}
+                    ui.separator();
+                    ui.label(&self.generator_status);
+                    if !self.generator_file.is_empty(){
+                        ui.label("Файл результата:");
+                        ui.monospace(&self.generator_file);
+                    }
+                    ui.separator();
+                    ui.colored_label(egui::Color32::YELLOW,"Файл содержит приватные ключи и WIF. Храните его локально и никому не передавайте.");
+                    ui.label("Генератор создаёт новые случайные ключи; он не сканирует диапазон BTC Puzzle и не проверяет совпадения с чужими адресами.");
                 },
                 Page::Monitoring=>{
                     ui.heading("Мониторинг");
