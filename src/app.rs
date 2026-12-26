@@ -5,16 +5,19 @@ use crate::generator::{self, BATCH_SIZE};
 
 pub struct NexusApp {
     output_dir: String,
+    target_address: String,
+    check_target: bool,
     status: String,
-    last_file: Option<PathBuf>,
+    last_batch_file: Option<PathBuf>,
+    last_match_file: Option<PathBuf>,
     generated_batches: u64,
+    total_matches: u64,
 }
 
 impl NexusApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut style = (*cc.egui_ctx.style()).clone();
         style.spacing.item_spacing = egui::vec2(12.0, 12.0);
-        style.visuals.window_rounding = egui::Rounding::same(10.0);
         cc.egui_ctx.set_style(style);
 
         let output_dir = std::env::var("NEXUS_OUTPUT_DIR")
@@ -22,9 +25,13 @@ impl NexusApp {
 
         Self {
             output_dir,
+            target_address: String::new(),
+            check_target: true,
             status: "Готов к генерации".to_owned(),
-            last_file: None,
+            last_batch_file: None,
+            last_match_file: None,
             generated_batches: 0,
+            total_matches: 0,
         }
     }
 
@@ -35,14 +42,34 @@ impl NexusApp {
             return;
         }
 
-        match generator::generate_batch(&directory) {
-            Ok(path) => {
+        let target = if self.check_target {
+            let value = self.target_address.trim();
+            if value.is_empty() {
+                self.status = "Введите целевой Bitcoin-адрес или отключите проверку совпадения".to_owned();
+                return;
+            }
+            Some(value)
+        } else {
+            None
+        };
+
+        self.status = "Генерация пакета из 256 ключей…".to_owned();
+        match generator::generate_batch(&directory, target) {
+            Ok(report) => {
                 self.generated_batches += 1;
-                self.status = format!("Успешно создано {BATCH_SIZE} ключей и адресных наборов");
-                self.last_file = Some(path);
+                self.total_matches += report.matches as u64;
+                self.last_batch_file = Some(report.batch_file);
+                self.last_match_file = report.match_file;
+                self.status = if report.matches > 0 {
+                    format!("СОВПАДЕНИЕ! Найдено: {}. Отдельный защищённый отчёт создан.", report.matches)
+                } else if self.check_target {
+                    "Пакет создан. Совпадений с целевым адресом нет.".to_owned()
+                } else {
+                    "Пакет успешно создан. Проверка целевого адреса отключена.".to_owned()
+                };
             }
             Err(error) => {
-                self.status = format!("Ошибка генерации: {error:#}");
+                self.status = format!("Ошибка: {error:#}");
             }
         }
     }
@@ -61,41 +88,32 @@ impl eframe::App for NexusApp {
         });
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.add_space(20.0);
+            ui.add_space(16.0);
             ui.vertical_centered(|ui| {
-                ui.label(egui::RichText::new("ГЕНЕРАТОР ПАКЕТА").size(13.0).weak());
-                ui.add_space(4.0);
-                ui.heading(egui::RichText::new("256 адресов за один запуск").size(30.0));
-                ui.label("Независимые случайные ключи secp256k1 · сеть Bitcoin Mainnet");
-            });
-
-            ui.add_space(28.0);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.heading("Состав одного пакета");
-                ui.add_space(8.0);
-                ui.columns(3, |columns| {
-                    columns[0].vertical_centered(|ui| {
-                        ui.heading(egui::RichText::new("256").size(32.0));
-                        ui.label("приватных ключей");
-                    });
-                    columns[1].vertical_centered(|ui| {
-                        ui.heading(egui::RichText::new("768").size(32.0));
-                        ui.label("Bitcoin-адресов");
-                    });
-                    columns[2].vertical_centered(|ui| {
-                        ui.heading(egui::RichText::new("3").size(32.0));
-                        ui.label("формата адресов");
-                    });
-                });
-                ui.separator();
-                ui.label("Legacy P2PKH     1…");
-                ui.label("Nested SegWit    3…");
-                ui.label("Native SegWit    bc1q…");
-                ui.label("Для каждого ключа: HEX, WIF compressed и сжатый публичный ключ.");
+                ui.label(egui::RichText::new("NEXUS GENERATION ENGINE").size(13.0).weak());
+                ui.heading(egui::RichText::new("256 ключей · 768 адресов").size(29.0));
+                ui.label("Bitcoin Mainnet · secp256k1 · криптографически стойкая случайность");
             });
 
             ui.add_space(22.0);
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.heading("Параметры генерации");
+                ui.label("Форматы: Legacy P2PKH (1…), Nested SegWit (3…), Native SegWit (bc1q…).");
+                ui.label("Каждая запись содержит HEX, WIF compressed, сжатый публичный ключ и три адреса.");
+                ui.separator();
+
+                ui.checkbox(&mut self.check_target, "Проверять каждый созданный адрес на совпадение с целью");
+                ui.add_enabled_ui(self.check_target, |ui| {
+                    ui.label("Целевой Bitcoin Mainnet адрес");
+                    ui.add(egui::TextEdit::singleline(&mut self.target_address)
+                        .desired_width(ui.available_width())
+                        .hint_text("Введите адрес 1…, 3… или bc1q…"));
+                });
+                ui.label("При совпадении приватный ключ и данные совпадения сохраняются в отдельный файл MATCHES.");
+            });
+
+            ui.add_space(16.0);
             ui.heading("Папка результатов");
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.output_dir).desired_width(ui.available_width() - 112.0));
@@ -108,7 +126,7 @@ impl eframe::App for NexusApp {
 
             ui.add_space(14.0);
             ui.vertical_centered(|ui| {
-                if ui.add_sized([260.0, 48.0], egui::Button::new(
+                if ui.add_sized([280.0, 48.0], egui::Button::new(
                     egui::RichText::new("СГЕНЕРИРОВАТЬ 256").size(17.0).strong()
                 )).clicked() {
                     self.generate();
@@ -118,24 +136,31 @@ impl eframe::App for NexusApp {
             ui.add_space(18.0);
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(egui::RichText::new("СОСТОЯНИЕ").weak());
+                ui.label(egui::RichText::new("ОТЧЁТ СЕАНСА").weak());
                 ui.label(&self.status);
-                ui.label(format!("Создано пакетов за сеанс: {}", self.generated_batches));
-                if let Some(path) = &self.last_file {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Пакетов: {}", self.generated_batches));
+                    ui.label(format!("Совпадений: {}", self.total_matches));
+                });
+                if let Some(path) = &self.last_batch_file {
                     ui.separator();
-                    ui.label("Последний файл JSONL:");
+                    ui.label("Файл пакета:");
+                    ui.monospace(path.display().to_string());
+                }
+                if let Some(path) = &self.last_match_file {
+                    ui.separator();
+                    ui.label(egui::RichText::new("ФАЙЛ СОВПАДЕНИЯ").color(egui::Color32::LIGHT_GREEN).strong());
                     ui.monospace(path.display().to_string());
                 }
             });
 
-            ui.add_space(14.0);
+            ui.add_space(12.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("ВАЖНО").color(egui::Color32::YELLOW).strong());
-                ui.label("JSONL содержит приватные ключи и WIF. Это секреты кошельков: храните файл локально и не публикуйте его.");
+                ui.label(egui::RichText::new("БЕЗОПАСНОСТЬ").color(egui::Color32::YELLOW).strong());
+                ui.label("Файлы содержат приватные ключи и WIF. Не публикуйте их и не отправляйте третьим лицам.");
             });
-            ui.add_space(6.0);
             ui.label(egui::RichText::new(
-                "Генератор создаёт новые случайные ключи. Он не выполняет перебор диапазонов, поиск чужих приватных ключей или решение BTC Puzzle.",
+                "Проверка — точное сравнение трёх производных адресов каждого из 256 новых ключей с указанной целью. Случайная генерация не является методом решения BTC Puzzle; вероятность случайного совпадения с конкретным адресом практически нулевая.",
             ).weak());
         });
     }
