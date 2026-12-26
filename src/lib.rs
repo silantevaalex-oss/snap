@@ -5,3 +5,4 @@ pub mod importer;
 pub mod matching;
 pub mod model;
 pub mod normalize;
+pub mod puzzle_snapshots;
