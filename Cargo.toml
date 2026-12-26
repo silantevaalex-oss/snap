@@ -2,7 +2,7 @@
 name = "snapshot"
 version = "1.0.0"
 edition = "2021"
-description = "Streaming Bitcoin dataset importer and exact matcher"
+description = "Streaming Bitcoin dataset importer, exact matcher and NEXUS batch generator"
 license = "MIT"
 
 [dependencies]
@@ -16,6 +16,9 @@ serde_json = "1"
 crossbeam-channel = "0.5"
 eframe = "0.31"
 rfd = "0.15"
+bitcoin = "0.32"
+getrandom = "0.2"
+hex = "0.4"
 
 [dev-dependencies]
 tempfile = "3"
