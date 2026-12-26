@@ -1,151 +1,167 @@
 use eframe::egui;
-use std::{path::PathBuf, sync::{Arc,Mutex}, thread};
-use crossbeam_channel::{bounded,Receiver};
+use std::path::PathBuf;
 
-use crate::{database::Database, importer, matching, model::{ImportStats,SourceInfo}};
+use crate::generator::{self, BATCH_SIZE};
 
-#[derive(Clone,Copy,PartialEq,Eq)]
-enum Page{Overview,Import,Matching,Results,Monitoring,Journal,Settings}
-impl Page{
-    fn all()->[(Self,&'static str);7]{[
-        (Self::Overview,"Обзор"),(Self::Import,"Импорт"),(Self::Matching,"Сопоставление"),
-        (Self::Results,"Результаты"),(Self::Monitoring,"Мониторинг"),(Self::Journal,"Журнал"),
-        (Self::Settings,"Настройки")
-    ]}
+pub struct NexusApp {
+    output_dir: String,
+    target_address: String,
+    check_target: bool,
+    status: String,
+    last_batch_file: Option<PathBuf>,
+    last_match_file: Option<PathBuf>,
+    generated_batches: u64,
+    total_matches: u64,
 }
 
-pub struct SnapshotApp{
-    page:Page,
-    data_dir:String,
-    file_path:String,
-    source_name:String,
-    db:Option<Database>,
-    sources:Vec<SourceInfo>,
-    left_id:String,
-    right_id:String,
-    match_count:Option<u64>,
-    status:String,
-    import_rx:Option<Receiver<Result<ImportStats,String>>>,
-    import_stats:Arc<Mutex<ImportStats>>,
-    export_path:String,
-}
-impl SnapshotApp{
-    pub fn new(_cc:&eframe::CreationContext<'_>)->Self{
-        let data_dir=std::env::var("SNAPSHOT_DATA_DIR").unwrap_or_else(|_|"D:\\SnapshotData".into());
-        let db_path=PathBuf::from(&data_dir).join("snapshot.sqlite");
-        let (db,status)=match Database::open(&db_path){Ok(d)=>(Some(d),"База данных готова".into()),Err(e)=>(None,format!("Ошибка БД: {e}"))};
-        let mut app=Self{page:Page::Overview,data_dir,file_path:String::new(),source_name:String::new(),db,sources:vec![],
-            left_id:String::new(),right_id:String::new(),match_count:None,status,import_rx:None,
-            import_stats:Arc::new(Mutex::new(ImportStats::default())),export_path:"D:\\SnapshotData\\matches.csv".into()};
-        app.refresh_sources(); app
-    }
-    fn refresh_sources(&mut self){
-        if let Some(db)=&self.db{if let Ok(s)=db.sources(){self.sources=s;}}
-    }
-    fn start_import(&mut self){
-        let Some(db)=self.db.take() else {self.status="База данных недоступна".into();return};
-        let db_path=PathBuf::from(&self.data_dir).join("snapshot.sqlite");
-        let path=PathBuf::from(self.file_path.trim());
-        if !path.is_file(){self.status="Выберите существующий файл".into();self.db=Some(db);return}
-        let name=if self.source_name.trim().is_empty(){path.file_name().unwrap_or_default().to_string_lossy().to_string()}else{self.source_name.clone()};
-        let (tx,rx)=bounded(1); self.import_rx=Some(rx); self.status="Импорт выполняется в фоновом потоке".into();
-        thread::spawn(move||{
-            drop(db);
-            let result=Database::open(&db_path).and_then(|mut d|importer::import_file(&mut d,&path,&name))
-                .map_err(|e|e.to_string());
-            let _=tx.send(result);
-        });
-    }
-}
-impl eframe::App for SnapshotApp{
-    fn update(&mut self,ctx:&egui::Context,_frame:&mut eframe::Frame){
-        if let Some(rx)=&self.import_rx{
-            if let Ok(result)=rx.try_recv(){
-                self.status=match result{Ok(s)=>format!("Импорт завершён: прочитано {}, добавлено {}, дубликатов {}, ошибок {}",s.records_read,s.records_inserted,s.duplicates,s.errors),Err(e)=>format!("Ошибка импорта: {e}")};
-                self.import_rx=None;
-                if let Ok(db)=Database::open(&PathBuf::from(&self.data_dir).join("snapshot.sqlite")){self.db=Some(db);}
-                self.refresh_sources();
-            }else{ctx.request_repaint_after(std::time::Duration::from_millis(300));}
+impl NexusApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let mut style = (*cc.egui_ctx.style()).clone();
+        style.spacing.item_spacing = egui::vec2(12.0, 12.0);
+        cc.egui_ctx.set_style(style);
+
+        let output_dir = std::env::var("NEXUS_OUTPUT_DIR")
+            .unwrap_or_else(|_| "D:\\NEXUS\\results".to_owned());
+
+        Self {
+            output_dir,
+            target_address: String::new(),
+            check_target: true,
+            status: "Готов к генерации".to_owned(),
+            last_batch_file: None,
+            last_match_file: None,
+            generated_batches: 0,
+            total_matches: 0,
         }
-        egui::TopBottomPanel::top("top").show(ctx,|ui|{
-            ui.horizontal(|ui|{
-                ui.heading("Snapshot");
-                ui.separator();
-                ui.label("Потоковый импорт · локальная индексация · точное сопоставление");
-            });
-        });
-        egui::SidePanel::left("navigation").resizable(false).default_width(155.0).show(ctx,|ui|{
-            ui.heading("Разделы"); ui.separator();
-            for (page,label) in Page::all(){if ui.selectable_label(self.page==page,label).clicked(){self.page=page;}}
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min),|ui|{ui.separator();ui.label("Snapshot 1.0 · локально");});
-        });
-        egui::CentralPanel::default().show(ctx,|ui|{
-            match self.page{
-                Page::Overview=>{
-                    ui.heading("Обзор");
-                    ui.label(format!("Каталог данных: {}",self.data_dir));
-                    ui.label(format!("Источников: {}",self.sources.len()));
-                    let total:i64=self.sources.iter().map(|s|s.record_count).sum();
-                    ui.label(format!("Записей в индексе: {total}"));
-                    ui.separator(); ui.label(&self.status);
-                    ui.label("Импортируйте два набора данных, затем сравните их на вкладке «Сопоставление».");
-                },
-                Page::Import=>{
-                    ui.heading("Импорт данных");
-                    ui.label("Файл CSV / TSV / JSONL / TXT / HEX / BIN, в том числе GZIP");
-                    ui.horizontal(|ui|{ui.text_edit_singleline(&mut self.file_path);if ui.button("Выбрать файл…").clicked(){
-                        if let Some(p)=rfd::FileDialog::new().pick_file(){self.file_path=p.display().to_string();}
-                    }});
-                    ui.horizontal(|ui|{ui.label("Имя источника");ui.text_edit_singleline(&mut self.source_name);});
-                    if ui.button("Начать импорт").clicked() && self.import_rx.is_none(){self.start_import();}
-                    ui.separator(); ui.label(&self.status);
-                },
-                Page::Matching=>{
-                    ui.heading("Точное сопоставление");
-                    ui.label("Введите ID двух источников из списка ниже.");
-                    ui.horizontal(|ui|{ui.label("Источник A");ui.text_edit_singleline(&mut self.left_id);ui.label("Источник B");ui.text_edit_singleline(&mut self.right_id);});
-                    if ui.button("Найти точные совпадения").clicked(){
-                        let parsed=self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
-                        self.match_count=parsed.and_then(|(a,b)|self.db.as_ref().and_then(|d|matching::count_matches(&d.conn,a,b).ok()));
-                        self.status=if self.match_count.is_some(){"Сопоставление завершено".into()}else{"Проверьте ID источников или состояние базы".into()};
-                    }
-                    if let Some(n)=self.match_count{ui.strong(format!("Уникальных совпадений: {n}"));}
-                },
-                Page::Results=>{
-                    ui.heading("Результаты");
-                    ui.label("Экспортируйте точные совпадения между выбранными источниками.");
-                    ui.text_edit_singleline(&mut self.export_path);
-                    if ui.button("Экспортировать CSV").clicked(){
-                        let parsed=self.left_id.parse::<i64>().ok().zip(self.right_id.parse::<i64>().ok());
-                        self.status=match (parsed,&self.db){
-                            (Some((a,b)),Some(db))=>match matching::export_matches(&db.conn,a,b,&PathBuf::from(&self.export_path)){Ok(n)=>format!("Экспортировано строк: {n}"),Err(e)=>format!("Ошибка экспорта: {e}")},
-                            _=>"Укажите корректные ID источников".into()
-                        };
-                    }
-                    ui.label(&self.status);
-                },
-                Page::Monitoring=>{
-                    ui.heading("Мониторинг");
-                    ui.label("Импорт выполняется в отдельном потоке; интерфейс остаётся отзывчивым.");
-                    ui.label(&self.status);
-                },
-                Page::Journal=>{
-                    ui.heading("Журнал");
-                    ui.label(&self.status);
-                    ui.label("Детальные записи ошибок импорта хранятся в SQLite import_errors.");
-                },
-                Page::Settings=>{
-                    ui.heading("Настройки");
-                    ui.label("Каталог данных задаётся переменной SNAPSHOT_DATA_DIR.");
-                    ui.label(&self.data_dir);
-                    ui.label("Рекомендуемый путь для этой конфигурации: D:\\SnapshotData");
-                    ui.label("SQLite: WAL · synchronous=NORMAL · cache_size=64 MiB.");
-                }
+    }
+
+    fn generate(&mut self) {
+        let directory = PathBuf::from(self.output_dir.trim());
+        if self.output_dir.trim().is_empty() {
+            self.status = "Укажите папку для сохранения результатов".to_owned();
+            return;
+        }
+
+        let target = if self.check_target {
+            let value = self.target_address.trim();
+            if value.is_empty() {
+                self.status = "Введите целевой Bitcoin-адрес или отключите проверку совпадения".to_owned();
+                return;
             }
-            ui.separator();
-            ui.collapsing("Источники",|ui|{
-                for s in &self.sources{ui.label(format!("#{} · {} · {} записей",s.id,s.name,s.record_count));}
+            Some(value)
+        } else {
+            None
+        };
+
+        self.status = "Генерация пакета из 256 ключей…".to_owned();
+        match generator::generate_batch(&directory, target) {
+            Ok(report) => {
+                self.generated_batches += 1;
+                self.total_matches += report.matches as u64;
+                self.last_batch_file = Some(report.batch_file);
+                self.last_match_file = report.match_file;
+                self.status = if report.matches > 0 {
+                    format!("СОВПАДЕНИЕ! Найдено: {}. Создан отдельный файл совпадений.", report.matches)
+                } else if self.check_target {
+                    "Пакет создан. Совпадений с целевым адресом нет.".to_owned()
+                } else {
+                    "Пакет успешно создан. Проверка целевого адреса отключена.".to_owned()
+                };
+            }
+            Err(error) => {
+                self.status = format!("Ошибка: {error:#}");
+            }
+        }
+    }
+}
+
+impl eframe::App for NexusApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        egui::TopBottomPanel::top("header").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading("NEXUS");
+                ui.label(egui::RichText::new("3.0").color(egui::Color32::from_rgb(90, 170, 255)).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new("BITCOIN KEY GENERATOR").weak());
+                });
             });
+        });
+
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.add_space(16.0);
+            ui.vertical_centered(|ui| {
+                ui.label(egui::RichText::new("NEXUS GENERATION ENGINE").size(13.0).weak());
+                ui.heading(egui::RichText::new("256 ключей · 768 адресов").size(29.0));
+                ui.label("Bitcoin Mainnet · secp256k1 · криптографически стойкая случайность");
+            });
+
+            ui.add_space(22.0);
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.heading("Параметры генерации");
+                ui.label("Форматы: Legacy P2PKH (1…), Nested SegWit (3…), Native SegWit (bc1q…).");
+                ui.label("Каждая запись содержит HEX, WIF compressed, сжатый публичный ключ и три адреса.");
+                ui.separator();
+
+                ui.checkbox(&mut self.check_target, "Проверять каждый созданный адрес на совпадение с целью");
+                ui.add_enabled_ui(self.check_target, |ui| {
+                    ui.label("Целевой Bitcoin Mainnet адрес");
+                    ui.add(egui::TextEdit::singleline(&mut self.target_address)
+                        .desired_width(ui.available_width())
+                        .hint_text("Введите адрес 1…, 3… или bc1q…"));
+                });
+                ui.label("При совпадении приватный ключ и данные совпадения сохраняются в отдельный файл MATCHES.");
+            });
+
+            ui.add_space(16.0);
+            ui.heading("Папка результатов");
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.output_dir).desired_width(ui.available_width() - 112.0));
+                if ui.button("Обзор…").clicked() {
+                    if let Some(path) = rfd::FileDialog::new().set_directory(&self.output_dir).pick_folder() {
+                        self.output_dir = path.display().to_string();
+                    }
+                }
+            });
+
+            ui.add_space(14.0);
+            ui.vertical_centered(|ui| {
+                if ui.add_sized([280.0, 48.0], egui::Button::new(
+                    egui::RichText::new("СГЕНЕРИРОВАТЬ 256").size(17.0).strong()
+                )).clicked() {
+                    self.generate();
+                }
+            });
+
+            ui.add_space(18.0);
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(egui::RichText::new("ОТЧЁТ СЕАНСА").weak());
+                ui.label(&self.status);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Пакетов: {}", self.generated_batches));
+                    ui.label(format!("Совпадений: {}", self.total_matches));
+                });
+                if let Some(path) = &self.last_batch_file {
+                    ui.separator();
+                    ui.label("Файл пакета:");
+                    ui.monospace(path.display().to_string());
+                }
+                if let Some(path) = &self.last_match_file {
+                    ui.separator();
+                    ui.label(egui::RichText::new("ФАЙЛ СОВПАДЕНИЯ").color(egui::Color32::LIGHT_GREEN).strong());
+                    ui.monospace(path.display().to_string());
+                }
+            });
+
+            ui.add_space(12.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("БЕЗОПАСНОСТЬ").color(egui::Color32::YELLOW).strong());
+                ui.label("Файлы содержат приватные ключи и WIF. Не публикуйте их и не отправляйте третьим лицам.");
+            });
+            ui.label(egui::RichText::new(
+                "Проверка — точное сравнение трёх производных адресов каждого из 256 новых ключей с указанной целью. Случайная генерация не является методом решения BTC Puzzle; вероятность случайного совпадения с конкретным адресом практически нулевая.",
+            ).weak());
         });
     }
 }
