@@ -39,7 +39,8 @@ pub struct TargetAuditReport {
 }
 
 fn is_valid_mainnet_address(value: &str) -> bool {
-    value.trim().parse::<Address<_>>().and_then(|address| address.require_network(Network::Bitcoin)).is_ok()
+    value.trim().parse::<Address<bitcoin::address::NetworkUnchecked>>()
+        .and_then(|address| address.require_network(Network::Bitcoin)).is_ok()
 }
 
 fn record_address(source: &mut SourceAudit, row: u64, value: &str) {
@@ -210,8 +211,9 @@ mod tests {
         let secp = Secp256k1::new();
         let public = PublicKey::new(secret.public_key(&secp));
         let legacy = Address::p2pkh(&public, Network::Bitcoin);
-        let nested = Address::p2shwpkh(&public, Network::Bitcoin).unwrap();
-        let native = Address::p2wpkh(&public, Network::Bitcoin).unwrap();
+        let compressed = bitcoin::CompressedPublicKey(public);
+        let nested = Address::p2shwpkh(&compressed, Network::Bitcoin);
+        let native = Address::p2wpkh(&compressed, bitcoin::address::KnownHrp::Mainnet);
 
         for address in [legacy.to_string(), nested.to_string(), native.to_string()] {
             assert!(is_valid_mainnet_address(&address));
