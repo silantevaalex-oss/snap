@@ -1,0 +1,22 @@
+name: NEXUS Windows CI
+
+on:
+  push:
+    branches:
+      - nexus-target-audit-testmode
+  pull_request:
+    branches:
+      - nexus-target-audit-testmode
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Run tests
+        run: cargo test
+      - name: Build release
+        run: cargo build --release
