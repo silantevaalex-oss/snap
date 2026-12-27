@@ -1,0 +1,36 @@
+name: NEXUS Windows CI
+
+on:
+  push:
+    branches:
+      - nexus-target-audit-testmode
+  pull_request:
+    branches:
+      - nexus-3-generator-polish
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Run tests
+        run: cargo test
+      - name: Build release
+        run: cargo build --release
+      - name: Package NEXUS
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/nexus.exe dist/nexus.exe
+          Copy-Item README.md dist/README.txt
+          Compress-Archive -Path dist/nexus.exe,dist/README.txt -DestinationPath NEXUS-3.0-Windows-x64.zip -Force
+      - name: Upload Windows ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXUS-3.0-Windows-x64
+          path: NEXUS-3.0-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30

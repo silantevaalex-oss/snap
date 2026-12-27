@@ -1,11 +1,11 @@
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use bitcoin::{
     secp256k1::{Secp256k1, SecretKey},
     Address, Network, PrivateKey, PublicKey,
 };
 use serde::Serialize;
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{BufWriter, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -47,7 +47,7 @@ pub fn generate_batch(output_dir: &Path, target_address: Option<&str>) -> Result
     // Validate the target before generating keys or creating output files.
     let target = match target_address.map(str::trim).filter(|s| !s.is_empty()) {
         Some(value) => {
-            let parsed = Address::parse_checksummed(value, Some(Network::Bitcoin))
+            let parsed = value.parse::<Address<_>>().and_then(|address| address.require_network(Network::Bitcoin))
                 .context("target must be a valid Bitcoin mainnet address with a correct checksum")?;
             Some(parsed.to_string())
         }
@@ -67,14 +67,14 @@ pub fn generate_batch(output_dir: &Path, target_address: Option<&str>) -> Result
 
     for index in 1..=BATCH_SIZE {
         let secret = random_secret_key()?;
-        let public = PublicKey::new(secret.public_key(&secp));
+        let secp_public = secret.public_key(&secp);
+        let public = PublicKey::new(secp_public);
+        let compressed = bitcoin::CompressedPublicKey(secp_public);
         let private = PrivateKey::new(secret, Network::Bitcoin);
 
         let legacy = Address::p2pkh(&public, Network::Bitcoin).to_string();
-        let nested = Address::p2shwpkh(&public, Network::Bitcoin)
-            .context("derive nested SegWit address")?.to_string();
-        let native = Address::p2wpkh(&public, Network::Bitcoin)
-            .context("derive native SegWit address")?.to_string();
+        let nested = Address::p2shwpkh(&compressed, Network::Bitcoin).to_string();
+        let native = Address::p2wpkh(&compressed, bitcoin::address::KnownHrp::Mainnet).to_string();
 
         let record = GeneratedAddress {
             index,
@@ -143,7 +143,7 @@ fn match_format(record: &GeneratedAddress, target: &str) -> Option<&'static str>
 fn random_secret_key() -> Result<SecretKey> {
     loop {
         let mut bytes = [0u8; 32];
-        getrandom::getrandom(&mut bytes).context("obtain cryptographically secure randomness")?;
+        getrandom::getrandom(&mut bytes).map_err(|error| anyhow!("obtain cryptographically secure randomness: {error}"))?;
         if let Ok(secret) = SecretKey::from_slice(&bytes) {
             return Ok(secret);
         }
@@ -153,7 +153,7 @@ fn random_secret_key() -> Result<SecretKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader};
+    use std::{fs::File, io::{BufRead, BufReader}};
 
     fn sample_record() -> GeneratedAddress {
         GeneratedAddress {
