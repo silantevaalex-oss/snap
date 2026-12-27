@@ -39,7 +39,7 @@ pub struct TargetAuditReport {
 }
 
 fn is_valid_mainnet_address(value: &str) -> bool {
-    Address::parse_checksummed(value.trim(), Some(Network::Bitcoin)).is_ok()
+    value.trim().parse::<Address<_>>().and_then(|address| address.require_network(Network::Bitcoin)).is_ok()
 }
 
 fn record_address(source: &mut SourceAudit, row: u64, value: &str) {
