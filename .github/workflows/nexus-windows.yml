@@ -6,7 +6,7 @@ on:
       - nexus-target-audit-testmode
   pull_request:
     branches:
-      - nexus-target-audit-testmode
+      - nexus-3-generator-polish
 
 jobs:
   test-and-build:
