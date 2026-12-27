@@ -44,7 +44,7 @@ pub fn generate_batch(output_dir: &Path, target_address: Option<&str>) -> Result
     fs::create_dir_all(output_dir)
         .with_context(|| format!("create output directory {}", output_dir.display()))?;
 
-    // Validate before generating or creating any output files.
+    // Validate the target before generating keys or creating output files.
     let target = match target_address.map(str::trim).filter(|s| !s.is_empty()) {
         Some(value) => {
             let parsed = Address::parse_checksummed(value, Some(Network::Bitcoin))
@@ -87,16 +87,7 @@ pub fn generate_batch(output_dir: &Path, target_address: Option<&str>) -> Result
         };
 
         if let Some(target) = target.as_deref() {
-            let matched_format = if record.legacy == target {
-                Some("legacy")
-            } else if record.nested_segwit == target {
-                Some("nested_segwit")
-            } else if record.native_segwit == target {
-                Some("native_segwit")
-            } else {
-                None
-            };
-            if let Some(format) = matched_format {
+            if let Some(format) = match_format(&record, target) {
                 matches.push(MatchRecord {
                     target_address: target.to_owned(),
                     matched_format: format.to_owned(),
@@ -137,6 +128,18 @@ pub fn generate_batch(output_dir: &Path, target_address: Option<&str>) -> Result
     })
 }
 
+fn match_format(record: &GeneratedAddress, target: &str) -> Option<&'static str> {
+    if record.legacy == target {
+        Some("legacy")
+    } else if record.nested_segwit == target {
+        Some("nested_segwit")
+    } else if record.native_segwit == target {
+        Some("native_segwit")
+    } else {
+        None
+    }
+}
+
 fn random_secret_key() -> Result<SecretKey> {
     loop {
         let mut bytes = [0u8; 32];
@@ -151,6 +154,28 @@ fn random_secret_key() -> Result<SecretKey> {
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
+
+    fn sample_record() -> GeneratedAddress {
+        GeneratedAddress {
+            index: 1,
+            private_key_hex: "00".repeat(32),
+            wif_compressed: "sample".to_owned(),
+            public_key_compressed: "02".to_owned() + &"00".repeat(32),
+            legacy: "1SampleLegacyAddress".to_owned(),
+            nested_segwit: "3SampleNestedAddress".to_owned(),
+            native_segwit: "bc1qsampleaddress".to_owned(),
+        }
+    }
+
+    #[test]
+    fn exact_match_identifies_each_supported_address_format() {
+        let record = sample_record();
+        assert_eq!(match_format(&record, &record.legacy), Some("legacy"));
+        assert_eq!(match_format(&record, &record.nested_segwit), Some("nested_segwit"));
+        assert_eq!(match_format(&record, &record.native_segwit), Some("native_segwit"));
+        assert_eq!(match_format(&record, "1samplelegacyaddress"), None);
+        assert_eq!(match_format(&record, "not-an-address"), None);
+    }
 
     #[test]
     fn generates_exactly_256_valid_mainnet_records_without_match() {

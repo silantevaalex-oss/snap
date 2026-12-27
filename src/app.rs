@@ -1,7 +1,12 @@
 use eframe::egui;
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
+    time::Duration,
+};
 
-use crate::generator::{self, BATCH_SIZE};
+use crate::generator::{self, GenerationReport};
 
 pub struct NexusApp {
     output_dir: String,
@@ -12,6 +17,8 @@ pub struct NexusApp {
     last_match_file: Option<PathBuf>,
     generated_batches: u64,
     total_matches: u64,
+    generation_rx: Option<Receiver<Result<GenerationReport, String>>>,
+    is_generating: bool,
 }
 
 impl NexusApp {
@@ -32,12 +39,14 @@ impl NexusApp {
             last_match_file: None,
             generated_batches: 0,
             total_matches: 0,
+            generation_rx: None,
+            is_generating: false,
         }
     }
 
-    fn generate(&mut self) {
-        let directory = PathBuf::from(self.output_dir.trim());
-        if self.output_dir.trim().is_empty() {
+    fn start_generation(&mut self) {
+        let output_dir = self.output_dir.trim();
+        if output_dir.is_empty() {
             self.status = "Укажите папку для сохранения результатов".to_owned();
             return;
         }
@@ -48,14 +57,34 @@ impl NexusApp {
                 self.status = "Введите целевой Bitcoin-адрес или отключите проверку совпадения".to_owned();
                 return;
             }
-            Some(value)
+            Some(value.to_owned())
         } else {
             None
         };
 
-        self.status = "Генерация пакета из 256 ключей…".to_owned();
-        match generator::generate_batch(&directory, target) {
-            Ok(report) => {
+        let directory = PathBuf::from(output_dir);
+        let (tx, rx) = mpsc::channel();
+        self.generation_rx = Some(rx);
+        self.is_generating = true;
+        self.status = "Генерация выполняется в фоновом потоке…".to_owned();
+
+        thread::spawn(move || {
+            let result = generator::generate_batch(&directory, target.as_deref())
+                .map_err(|error| format!("{error:#}"));
+            let _ = tx.send(result);
+        });
+    }
+
+    fn poll_generation(&mut self, ctx: &egui::Context) {
+        let received = match self.generation_rx.as_ref() {
+            Some(receiver) => receiver.try_recv(),
+            None => return,
+        };
+
+        match received {
+            Ok(Ok(report)) => {
+                self.is_generating = false;
+                self.generation_rx = None;
                 self.generated_batches += 1;
                 self.total_matches += report.matches as u64;
                 self.last_batch_file = Some(report.batch_file);
@@ -68,8 +97,18 @@ impl NexusApp {
                     "Пакет успешно создан. Проверка целевого адреса отключена.".to_owned()
                 };
             }
-            Err(error) => {
-                self.status = format!("Ошибка: {error:#}");
+            Ok(Err(error)) => {
+                self.is_generating = false;
+                self.generation_rx = None;
+                self.status = format!("Ошибка: {error}");
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.is_generating = false;
+                self.generation_rx = None;
+                self.status = "Ошибка: фоновый поток завершился без отчёта.".to_owned();
+            }
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(100));
             }
         }
     }
@@ -77,6 +116,8 @@ impl NexusApp {
 
 impl eframe::App for NexusApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_generation(ctx);
+
         egui::TopBottomPanel::top("header").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("NEXUS");
@@ -103,33 +144,44 @@ impl eframe::App for NexusApp {
                 ui.label("Каждая запись содержит HEX, WIF compressed, сжатый публичный ключ и три адреса.");
                 ui.separator();
 
-                ui.checkbox(&mut self.check_target, "Проверять каждый созданный адрес на совпадение с целью");
-                ui.add_enabled_ui(self.check_target, |ui| {
-                    ui.label("Целевой Bitcoin Mainnet адрес");
-                    ui.add(egui::TextEdit::singleline(&mut self.target_address)
-                        .desired_width(ui.available_width())
-                        .hint_text("Введите адрес 1…, 3… или bc1q…"));
+                ui.add_enabled_ui(!self.is_generating, |ui| {
+                    ui.checkbox(&mut self.check_target, "Проверять каждый созданный адрес на совпадение с целью");
+                    ui.add_enabled_ui(self.check_target, |ui| {
+                        ui.label("Целевой Bitcoin Mainnet адрес");
+                        ui.add(egui::TextEdit::singleline(&mut self.target_address)
+                            .desired_width(ui.available_width())
+                            .hint_text("Введите адрес 1…, 3… или bc1q…"));
+                    });
                 });
                 ui.label("При совпадении приватный ключ и данные совпадения сохраняются в отдельный файл MATCHES.");
             });
 
             ui.add_space(16.0);
             ui.heading("Папка результатов");
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.output_dir).desired_width(ui.available_width() - 112.0));
-                if ui.button("Обзор…").clicked() {
-                    if let Some(path) = rfd::FileDialog::new().set_directory(&self.output_dir).pick_folder() {
-                        self.output_dir = path.display().to_string();
+            ui.add_enabled_ui(!self.is_generating, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.output_dir).desired_width(ui.available_width() - 112.0));
+                    if ui.button("Обзор…").clicked() {
+                        if let Some(path) = rfd::FileDialog::new().set_directory(&self.output_dir).pick_folder() {
+                            self.output_dir = path.display().to_string();
+                        }
                     }
-                }
+                });
             });
 
             ui.add_space(14.0);
             ui.vertical_centered(|ui| {
-                if ui.add_sized([280.0, 48.0], egui::Button::new(
-                    egui::RichText::new("СГЕНЕРИРОВАТЬ 256").size(17.0).strong()
-                )).clicked() {
-                    self.generate();
+                let button = egui::Button::new(
+                    egui::RichText::new(if self.is_generating { "ГЕНЕРАЦИЯ…" } else { "СГЕНЕРИРОВАТЬ 256" })
+                        .size(17.0).strong()
+                );
+                if ui.add_enabled(!self.is_generating, button).clicked() {
+                    self.start_generation();
+                }
+                if self.is_generating {
+                    ui.add_space(8.0);
+                    ui.spinner();
+                    ui.label("Окно остаётся отзывчивым во время генерации и записи файлов.");
                 }
             });
 

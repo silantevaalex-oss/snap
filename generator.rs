@@ -1,0 +1,181 @@
+use anyhow::{Context, Result};
+use bitcoin::{
+    secp256k1::{Secp256k1, SecretKey},
+    Address, Network, PrivateKey, PublicKey,
+};
+use serde::Serialize;
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{BufWriter, Write},
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub const BATCH_SIZE: usize = 256;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GeneratedAddress {
+    pub index: usize,
+    pub private_key_hex: String,
+    pub wif_compressed: String,
+    pub public_key_compressed: String,
+    pub legacy: String,
+    pub nested_segwit: String,
+    pub native_segwit: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MatchRecord {
+    pub target_address: String,
+    pub matched_format: String,
+    #[serde(flatten)]
+    pub generated: GeneratedAddress,
+}
+
+#[derive(Debug)]
+pub struct GenerationReport {
+    pub batch_file: PathBuf,
+    pub match_file: Option<PathBuf>,
+    pub generated: usize,
+    pub matches: usize,
+}
+
+pub fn generate_batch(output_dir: &Path, target_address: Option<&str>) -> Result<GenerationReport> {
+    fs::create_dir_all(output_dir)
+        .with_context(|| format!("create output directory {}", output_dir.display()))?;
+
+    // Validate before generating or creating any output files.
+    let target = match target_address.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(value) => {
+            let parsed = Address::parse_checksummed(value, Some(Network::Bitcoin))
+                .context("target must be a valid Bitcoin mainnet address with a correct checksum")?;
+            Some(parsed.to_string())
+        }
+        None => None,
+    };
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .context("system clock is before UNIX epoch")?
+        .as_nanos();
+    let batch_file = output_dir.join(format!("nexus3_btc_256_{stamp}.jsonl"));
+    let file = OpenOptions::new().write(true).create_new(true).open(&batch_file)
+        .with_context(|| format!("create {}", batch_file.display()))?;
+    let mut writer = BufWriter::new(file);
+    let secp = Secp256k1::new();
+    let mut matches = Vec::new();
+
+    for index in 1..=BATCH_SIZE {
+        let secret = random_secret_key()?;
+        let public = PublicKey::new(secret.public_key(&secp));
+        let private = PrivateKey::new(secret, Network::Bitcoin);
+
+        let legacy = Address::p2pkh(&public, Network::Bitcoin).to_string();
+        let nested = Address::p2shwpkh(&public, Network::Bitcoin)
+            .context("derive nested SegWit address")?.to_string();
+        let native = Address::p2wpkh(&public, Network::Bitcoin)
+            .context("derive native SegWit address")?.to_string();
+
+        let record = GeneratedAddress {
+            index,
+            private_key_hex: hex::encode(secret.secret_bytes()),
+            wif_compressed: private.to_wif(),
+            public_key_compressed: hex::encode(public.to_bytes()),
+            legacy,
+            nested_segwit: nested,
+            native_segwit: native,
+        };
+
+        if let Some(target) = target.as_deref() {
+            let matched_format = if record.legacy == target {
+                Some("legacy")
+            } else if record.nested_segwit == target {
+                Some("nested_segwit")
+            } else if record.native_segwit == target {
+                Some("native_segwit")
+            } else {
+                None
+            };
+            if let Some(format) = matched_format {
+                matches.push(MatchRecord {
+                    target_address: target.to_owned(),
+                    matched_format: format.to_owned(),
+                    generated: record.clone(),
+                });
+            }
+        }
+
+        serde_json::to_writer(&mut writer, &record)?;
+        writer.write_all(b"\n")?;
+    }
+
+    writer.flush()?;
+    writer.get_ref().sync_all()?;
+    drop(writer);
+
+    let match_file = if matches.is_empty() {
+        None
+    } else {
+        let path = output_dir.join(format!("nexus3_MATCHES_{stamp}.jsonl"));
+        let file = OpenOptions::new().write(true).create_new(true).open(&path)
+            .with_context(|| format!("create match report {}", path.display()))?;
+        let mut match_writer = BufWriter::new(file);
+        for hit in &matches {
+            serde_json::to_writer(&mut match_writer, hit)?;
+            match_writer.write_all(b"\n")?;
+        }
+        match_writer.flush()?;
+        match_writer.get_ref().sync_all()?;
+        Some(path)
+    };
+
+    Ok(GenerationReport {
+        batch_file,
+        match_file,
+        generated: BATCH_SIZE,
+        matches: matches.len(),
+    })
+}
+
+fn random_secret_key() -> Result<SecretKey> {
+    loop {
+        let mut bytes = [0u8; 32];
+        getrandom::getrandom(&mut bytes).context("obtain cryptographically secure randomness")?;
+        if let Ok(secret) = SecretKey::from_slice(&bytes) {
+            return Ok(secret);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+
+    #[test]
+    fn generates_exactly_256_valid_mainnet_records_without_match() {
+        let temp = tempfile::tempdir().unwrap();
+        let report = generate_batch(temp.path(), None).unwrap();
+        assert_eq!(report.generated, BATCH_SIZE);
+        assert_eq!(report.matches, 0);
+        assert!(report.match_file.is_none());
+        let reader = BufReader::new(File::open(report.batch_file).unwrap());
+        let rows: Vec<String> = reader.lines().map(|line| line.unwrap()).collect();
+        assert_eq!(rows.len(), BATCH_SIZE);
+        for (index, row) in rows.iter().enumerate() {
+            let value: serde_json::Value = serde_json::from_str(row).unwrap();
+            assert_eq!(value["index"].as_u64(), Some(index as u64 + 1));
+            assert_eq!(value["private_key_hex"].as_str().unwrap().len(), 64);
+            assert!(value["legacy"].as_str().unwrap().starts_with('1'));
+            assert!(value["nested_segwit"].as_str().unwrap().starts_with('3'));
+            assert!(value["native_segwit"].as_str().unwrap().starts_with("bc1q"));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_or_non_mainnet_target_before_writing() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(generate_batch(temp.path(), Some("not-an-address")).is_err());
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+    }
+}

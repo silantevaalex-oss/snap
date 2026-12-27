@@ -1,6 +1,6 @@
 # NEXUS 3.0
 
-A standalone Rust desktop application for generating exactly 256 independent Bitcoin mainnet key/address records per run and optionally checking them against one target address.
+A standalone Rust desktop application that creates batches of 256 independent Bitcoin mainnet key/address records and can compare the resulting addresses against one supplied target.
 
 ## Features
 
@@ -10,7 +10,8 @@ A standalone Rust desktop application for generating exactly 256 independent Bit
 - Legacy P2PKH, Nested SegWit P2SH-P2WPKH, and Native SegWit P2WPKH.
 - JSONL batch export includes private key HEX, compressed WIF, compressed public key, and all address formats.
 - Optional target-address validation (Bitcoin mainnet, checksum checked) and exact comparison against all three generated address formats.
-- If an exact match occurs, a separate `nexus3_MATCHES_<timestamp>.jsonl` report is written. It includes the target, matched address format, and the complete corresponding key record. If there is no match, no MATCHES file is created.
+- Exact matches are written to a separate `nexus3_MATCHES_<timestamp>.jsonl` report.
+- Generation and file writing run on a background thread so the desktop window remains responsive.
 - Output directory is selectable; default: `D:\NEXUS\results`. Files are created uniquely and are not overwritten.
 
 ## Build
@@ -28,4 +29,8 @@ Each batch is saved as `nexus3_btc_256_<timestamp>.jsonl`. A separate MATCHES re
 
 Both files may contain wallet private keys. Keep them private and offline. Do not commit generated result files to Git.
 
-NEXUS performs random generation and exact address comparison only. It does not search private-key ranges or solve BTC Puzzle. A random 256-key batch has a practically zero probability of matching a specific existing Bitcoin address.
+## Accuracy and limitations
+
+NEXUS performs random key generation and exact address comparison. It does not search private-key ranges or solve BTC Puzzle. A random batch of 256 keys has a practically zero probability of matching a specific existing Bitcoin address.
+
+The app uses the secp256k1 implementation provided by the Bitcoin Rust dependency. No separate hand-written GLV scalar multiplication is added: the built-in cryptographic implementation is retained rather than introducing unverified arithmetic or timing behavior. GLV/endomorphism techniques do not make the discrete-log problem practical or recover a private key from an address.
