@@ -5,7 +5,7 @@ use bitcoin::{
 };
 use serde::Serialize;
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{BufWriter, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -67,8 +67,9 @@ pub fn generate_batch(output_dir: &Path, target_address: Option<&str>) -> Result
 
     for index in 1..=BATCH_SIZE {
         let secret = random_secret_key()?;
-        let public = PublicKey::new(secret.public_key(&secp));
-        let compressed = bitcoin::CompressedPublicKey(public);
+        let secp_public = secret.public_key(&secp);
+        let public = PublicKey::new(secp_public);
+        let compressed = bitcoin::CompressedPublicKey(secp_public);
         let private = PrivateKey::new(secret, Network::Bitcoin);
 
         let legacy = Address::p2pkh(&public, Network::Bitcoin).to_string();
@@ -152,7 +153,7 @@ fn random_secret_key() -> Result<SecretKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader};
+    use std::{fs::File, io::{BufRead, BufReader}};
 
     fn sample_record() -> GeneratedAddress {
         GeneratedAddress {
