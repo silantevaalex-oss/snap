@@ -209,9 +209,10 @@ mod tests {
     fn known_scalar_derives_three_valid_mainnet_addresses() {
         let secret = SecretKey::from_slice(&[1u8; 32]).unwrap();
         let secp = Secp256k1::new();
-        let public = PublicKey::new(secret.public_key(&secp));
+        let secp_public = secret.public_key(&secp);
+        let public = PublicKey::new(secp_public);
         let legacy = Address::p2pkh(&public, Network::Bitcoin);
-        let compressed = bitcoin::CompressedPublicKey(public);
+        let compressed = bitcoin::CompressedPublicKey(secp_public);
         let nested = Address::p2shwpkh(&compressed, Network::Bitcoin);
         let native = Address::p2wpkh(&compressed, bitcoin::address::KnownHrp::Mainnet);
 
