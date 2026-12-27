@@ -1,18 +1,40 @@
 # NEXUS 3.0
 
-A standalone Rust desktop application that creates batches of 256 independent Bitcoin mainnet key/address records and can compare the resulting addresses against one supplied target.
+A standalone Rust desktop application with a streaming audit mode for public Bitcoin-address test datasets.
 
 ## Features
 
 - Native Windows desktop UI.
 - Cryptographically secure operating-system randomness; invalid secp256k1 scalars are discarded.
-- Exactly 256 private keys and 768 derived addresses per batch.
+- Exactly 256 generated test records and 768 derived addresses per batch.
 - Legacy P2PKH, Nested SegWit P2SH-P2WPKH, and Native SegWit P2WPKH.
-- JSONL batch export includes private key HEX, compressed WIF, compressed public key, and all address formats.
-- Optional target-address validation (Bitcoin mainnet, checksum checked) and exact comparison against all three generated address formats.
-- Exact matches are written to a separate `nexus3_MATCHES_<timestamp>.jsonl` report.
-- Generation and file writing run on a background thread so the desktop window remains responsive.
-- Output directory is selectable; default: `D:\NEXUS\results`. Files are created uniquely and are not overwritten.
+- JSONL batch export and optional comparison against one explicitly entered test address.
+- Background generation and file writing so the desktop window remains responsive.
+- **Dataset audit mode** reads the three files in the project's `target\` folder:
+  - `bitcoin-puzzle-bitcoin-all-20261208.csv` — reads only the `address` column.
+  - `blockchair_bitcoin_addresses_latest (1).tsv.gz` — streams GZIP without extracting it to disk.
+  - `rich_addresses.txt` — reads one public address per line.
+- Mainnet address checksum validation, per-file row counts, valid/invalid totals, and a JSON report at `results\test_report.json`.
+- The CSV secret/private-key columns are ignored by the dataset importer.
+- Dataset audit runs in a background thread and keeps memory use bounded; it does not build a full in-memory deduplication set.
+
+## Dataset audit
+
+Put the three input files in:
+
+```text
+<project>\target\
+```
+
+In the app, set **Project folder** to the repository root (for example `D:\snap-nexus-3-generator-polish`) and click **ПРОВЕРИТЬ ТЕСТОВЫЕ ИСТОЧНИКИ**.
+
+The report is written to:
+
+```text
+<project>\results\test_report.json
+```
+
+The audit validates and counts public address records only. It does not compare generated private keys against large real-world address databases or search for wallet credentials.
 
 ## Build
 
@@ -25,12 +47,10 @@ Executable: `target\release\nexus.exe`.
 
 ## Output and security
 
-Each batch is saved as `nexus3_btc_256_<timestamp>.jsonl`. A separate MATCHES report is created only on an exact match.
-
-Both files may contain wallet private keys. Keep them private and offline. Do not commit generated result files to Git.
+Generated batch JSONL files include private-key material. Keep them private and offline. Do not commit generated result files to Git.
 
 ## Accuracy and limitations
 
-NEXUS performs random key generation and exact address comparison. It does not search private-key ranges or solve BTC Puzzle. A random batch of 256 keys has a practically zero probability of matching a specific existing Bitcoin address.
+Random generation is not a practical way to find the private key for an existing Bitcoin address. The dataset audit is an import/format validation step, not a private-key search engine.
 
-The app uses the secp256k1 implementation provided by the Bitcoin Rust dependency. No separate hand-written GLV scalar multiplication is added: the built-in cryptographic implementation is retained rather than introducing unverified arithmetic or timing behavior. GLV/endomorphism techniques do not make the discrete-log problem practical or recover a private key from an address.
+The app retains the secp256k1 implementation provided by the Bitcoin Rust dependency. No separate hand-written GLV scalar multiplication is introduced without verified correctness and benchmarks. GLV/endomorphism techniques do not make the discrete-log problem practical.
